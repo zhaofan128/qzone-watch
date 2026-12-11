@@ -20,3 +20,6 @@ venv/
 Thumbs.db
 .idea/
 .vscode/
+
+# 签名产生的 idsig 中间文件
+*.idsig

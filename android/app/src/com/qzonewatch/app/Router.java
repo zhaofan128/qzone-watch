@@ -58,6 +58,7 @@ public class Router {
         c.put("notify_browser", s.notifyOn());
         c.put("paused", s.paused());
         c.put("insecure", s.insecure());
+        c.put("notify_granted", Notifier.isAllowed(ctx));
         c.put("platform", "android");
         o.put("config", c);
 
@@ -141,6 +142,11 @@ public class Router {
         if (in.has("insecure")) s.putFlag("insecure", in.optBoolean("insecure", false));
 
         Scheduler.schedule(ctx);
+        if (s.paused() || s.cookie().length() == 0) {
+            MonitorService.stop(ctx);
+        } else {
+            MonitorService.start(ctx);
+        }
         o.put("ok", true);
         return o;
     }

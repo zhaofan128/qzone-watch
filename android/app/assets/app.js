@@ -195,6 +195,11 @@ function applyStatus(data) {
   }
 
   $("notifyToggle").checked = cfg.notify_browser !== false;
+  var warn = $("notifyWarn");
+  if (warn) {
+    var granted = cfg.notify_granted !== false;
+    warn.style.display = (cfg.notify_browser !== false && !granted && cfg.cookie_set) ? "flex" : "none";
+  }
   $("pauseToggle").checked = !!cfg.paused;
   $("insecureToggle").checked = !!cfg.insecure;
   $("notifyChip").textContent = cfg.notify_browser !== false ? "开" : "关";
@@ -330,12 +335,22 @@ function openLightbox(src) {
 }
 
 /* ---------------- 动作 ---------------- */
-function refresh(silent) {
+var lastPostsSig = "";
+
+function refresh(silent, force) {
   return api("/api/status").then(function (st) {
     applyStatus(st);
     return api("/api/posts");
   }).then(function (ps) {
-    renderPosts(ps.posts || []);
+    var list = ps.posts || [];
+    var parts = [];
+    for (var i = 0; i < list.length; i++) parts.push(list[i].id + ":" + (list[i].is_new ? 1 : 0));
+    var sig = parts.join("|");
+    // 内容没变就不重绘，避免自动轮询时列表闪烁、打断滚动
+    if (force || sig !== lastPostsSig) {
+      lastPostsSig = sig;
+      renderPosts(list);
+    }
   }).catch(function (e) {
     if (!silent) toast(e.message, "bad");
   });
@@ -421,6 +436,11 @@ function bind() {
   $("readBtn").addEventListener("click", markRead);
   $("refreshLogsBtn").addEventListener("click", function () { refresh(true).then(function () { toast("已刷新"); }); });
 
+  var onb = $("openNotifyBtn");
+  if (onb) onb.addEventListener("click", function () {
+    try { if (window.Native && Native.openNotifySettings) Native.openNotifySettings(); } catch (e) {}
+  });
+
   $("testNotifyBtn").addEventListener("click", function () {
     api("/api/notify-test").then(function () {
       toast("已发一条测试通知，看看状态栏", "ok");
@@ -461,8 +481,11 @@ function boot() {
   var ps = syncPosts();
   if (ps) renderPosts(ps.posts || []);
 
-  refresh(true);
+  refresh(true, true);
   setInterval(function () { refresh(true); }, 20000);
+
+  // 从后台切回来时，原生层会调这个，立刻拉一次而不是干等轮询
+  window.__forceRefresh = function () { return refresh(true, true); };
 }
 
 boot();

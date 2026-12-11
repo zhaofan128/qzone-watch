@@ -30,7 +30,8 @@ public class Notifier {
         }
     }
 
-    private static boolean allowed(Context ctx) {
+    /** 通知权限是否已授予。Android 13+ 需要用户手动允许。 */
+    public static boolean isAllowed(Context ctx) {
         if (Build.VERSION.SDK_INT >= 33) {
             return ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                     == PackageManager.PERMISSION_GRANTED;
@@ -46,7 +47,7 @@ public class Notifier {
     }
 
     public static void notifyNew(Context ctx, JSONObject post, String qq, String nickname) {
-        if (!allowed(ctx)) return;
+        if (!isAllowed(ctx)) return;
         ensureChannel(ctx);
 
         String text = post.optString("text", "");
@@ -85,7 +86,7 @@ public class Notifier {
     }
 
     public static void test(Context ctx) {
-        if (!allowed(ctx)) {
+        if (!isAllowed(ctx)) {
             return;
         }
         ensureChannel(ctx);

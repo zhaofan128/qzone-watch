@@ -55,8 +55,69 @@ public class MainActivity extends Activity {
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
 
-        Scheduler.schedule(this);
+        ensureScheduled();
+        syncService();
+        maybeAskBattery();
         askNotificationPermission();
+    }
+
+    /** 只在没有下一次、或下一次已过期时才重排闹钟。每次回前台都重排会把时间一直往后推。 */
+    private void ensureScheduled() {
+        try {
+            Store s = new Store(this);
+            if (s.paused() || s.cookie().length() == 0) return;
+            long next = s.nextRunAt();
+            if (next <= 0 || next < System.currentTimeMillis()) {
+                Scheduler.schedule(this);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 已登录且没暂停就挂上前台服务保活，否则撤掉 */
+    private void syncService() {
+        try {
+            Store s = new Store(this);
+            if (s.cookie().length() > 0 && !s.paused()) {
+                MonitorService.start(this);
+            } else {
+                MonitorService.stop(this);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 首次配置后问一次「允许后台运行」，国产机收不到提醒多半是这里没放行 */
+    private void maybeAskBattery() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        try {
+            Store s = new Store(this);
+            if (s.cookie().length() == 0 || s.paused()) return;
+            if (s.flag("battery_asked", false)) return;
+            android.os.PowerManager pm =
+                    (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+            s.putFlag("battery_asked", true);
+            Intent i = new Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 回到前台立刻让页面拉一次最新数据，不用干等 20 秒轮询 */
+    private void kickWebRefresh() {
+        if (web == null) return;
+        web.postDelayed(new Runnable() {
+            public void run() {
+                try {
+                    web.evaluateJavascript(
+                            "window.__forceRefresh && window.__forceRefresh()", null);
+                } catch (Exception ignored) {
+                }
+            }
+        }, 350);
     }
 
     private void askNotificationPermission() {
@@ -78,7 +139,9 @@ public class MainActivity extends Activity {
             needReload = false;
             web.reload();
         }
-        Scheduler.schedule(this);
+        ensureScheduled();
+        syncService();
+        kickWebRefresh();
     }
 
     @Override
@@ -115,6 +178,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String platform() {
             return "android";
+        }
+
+        @JavascriptInterface
+        public void openNotifySettings() {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(i);
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface

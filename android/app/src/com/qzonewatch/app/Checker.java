@@ -96,10 +96,14 @@ public class Checker {
             } else {
                 addLog(s, "检查完成，共 " + fresh.length() + " 条，新增 " + newly.size() + " 条", true);
                 if (newly.size() > 0 && s.notifyOn()) {
-                    // 最多弹 3 条，避免刷屏
-                    int n = Math.min(3, newly.size());
-                    for (int i = 0; i < n; i++) {
-                        Notifier.notifyNew(ctx, newly.get(i), qq, s.nickname());
+                    if (!Notifier.isAllowed(ctx)) {
+                        addLog(s, "有新动态，但系统没允许通知，去「提醒」里开启", false);
+                    } else {
+                        // 最多弹 3 条，避免刷屏
+                        int n = Math.min(3, newly.size());
+                        for (int i = 0; i < n; i++) {
+                            Notifier.notifyNew(ctx, newly.get(i), qq, s.nickname());
+                        }
                     }
                 }
             }
