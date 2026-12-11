@@ -256,10 +256,14 @@ function buildPost(p) {
     card.appendChild(rp);
   }
 
-  if (p.comments && p.comments.length) {
-    const btn = el("button", "cmt-toggle", `查看 ${p.comments.length} 条评论`);
+  const cmtList = p.comments || [];
+  const cmtTotal = p.comment_count || cmtList.length;
+  if (cmtTotal > 0) {
+    const hasBody = cmtList.length > 0;
+    const btn = el("button", "cmt-toggle",
+      hasBody ? `查看 ${cmtList.length} 条评论` : `查看 ${cmtTotal} 条评论（在原动态里）`);
     const box = el("div", "comments");
-    p.comments.forEach((c) => {
+    cmtList.forEach((c) => {
       const line = el("div", "comment");
       const b = el("b", null, c.name + "：");
       line.appendChild(b);
@@ -267,10 +271,15 @@ function buildPost(p) {
       box.appendChild(line);
     });
     btn.addEventListener("click", () => {
+      // 列表接口没带评论内容时，直接去原动态看，别让按钮点了没反应
+      if (!hasBody) {
+        if (p.url) window.open(p.url, "_blank");
+        return;
+      }
       box.classList.toggle("open");
       btn.textContent = box.classList.contains("open")
         ? "收起评论"
-        : `查看 ${p.comments.length} 条评论`;
+        : `查看 ${cmtList.length} 条评论`;
     });
     card.appendChild(btn);
     card.appendChild(box);
@@ -278,8 +287,6 @@ function buildPost(p) {
 
   const foot = el("div", "post-foot");
   if (p.like_count) foot.appendChild(el("span", "foot-stat", `赞 ${p.like_count}`));
-  if (p.comment_count && !(p.comments || []).length)
-    foot.appendChild(el("span", "foot-stat", `评论 ${p.comment_count}`));
   if (p.forward_count) foot.appendChild(el("span", "foot-stat", `转发 ${p.forward_count}`));
   if (p.source === "demo") foot.appendChild(el("span", "foot-stat", "示例"));
   const link = document.createElement("a");

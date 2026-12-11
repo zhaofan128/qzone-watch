@@ -318,19 +318,64 @@ function buildPost(p) {
     card.appendChild(rp);
   }
 
-  if (p.comments && p.comments.length) {
-    var btn = el("button", "cmt-toggle", "查看 " + p.comments.length + " 条评论");
+  var cmtTotal = p.comment_count || (p.comments ? p.comments.length : 0);
+  var cmtList = (p.comments || []).slice(0);
+  if (cmtTotal > 0 || cmtList.length > 0) {
     var box2 = el("div", "comments");
-    p.comments.forEach(function (c) {
-      var line = el("div", "comment");
-      line.appendChild(el("b", null, c.name + "："));
-      line.appendChild(document.createTextNode(c.text));
-      box2.appendChild(line);
-    });
+    var open = false;
+    var loaded = false;
+
+    function paintComments(list) {
+      box2.innerHTML = "";
+      list.forEach(function (c) {
+        var line = el("div", "comment");
+        line.appendChild(el("b", null, c.name + "："));
+        line.appendChild(document.createTextNode(c.text));
+        box2.appendChild(line);
+      });
+    }
+
+    var btn = el("button", "cmt-toggle");
+    function cmtLabel() {
+      if (open) return "收起评论";
+      if (!cmtList.length) return "查看 " + (cmtTotal || 0) + " 条评论";
+      if (cmtTotal > cmtList.length) return "查看全部 " + cmtTotal + " 条评论";
+      return "查看 " + cmtList.length + " 条评论";
+    }
+
+    paintComments(cmtList);
+    btn.textContent = cmtLabel();
+
     btn.addEventListener("click", function () {
-      box2.classList.toggle("open");
-      btn.textContent = box2.classList.contains("open") ? "收起评论" : "查看 " + p.comments.length + " 条评论";
+      open = !open;
+      box2.classList.toggle("open", open);
+      btn.textContent = cmtLabel();
+      if (!open || loaded) return;
+      // 列表接口常常只给一部分甚至一条都不给，点开时再拉全量
+      if (cmtList.length > 0 && cmtList.length >= cmtTotal) return;
+
+      loaded = true;
+      btn.textContent = "正在拉取评论…";
+      api("/api/comments", { tid: p.id }).then(function (res) {
+        var list = res.comments || [];
+        if (list.length) {
+          cmtList = list;
+          cmtTotal = Math.max(cmtTotal, list.length);
+          paintComments(list);
+          btn.textContent = cmtLabel();
+        } else if (!cmtList.length) {
+          btn.textContent = "没有拉到评论";
+          loaded = false;
+        } else {
+          btn.textContent = cmtLabel();
+        }
+      }).catch(function (e) {
+        loaded = false;
+        btn.textContent = cmtLabel();
+        toast("评论没拉到：" + e.message, "bad");
+      });
     });
+
     card.appendChild(btn);
     card.appendChild(box2);
   }
@@ -389,7 +434,9 @@ function refresh(silent, force) {
   }).then(function (ps) {
     var list = ps.posts || [];
     var parts = [];
-    for (var i = 0; i < list.length; i++) parts.push(list[i].id + ":" + (list[i].is_new ? 1 : 0));
+    for (var i = 0; i < list.length; i++) {
+      parts.push(list[i].id + ":" + (list[i].is_new ? 1 : 0) + ":" + (list[i].comment_count || 0));
+    }
     var sig = parts.join("|");
     // 内容没变就不重绘，避免自动轮询时列表闪烁、打断滚动
     if (force || sig !== lastPostsSig) {

@@ -15,6 +15,7 @@ public class Router {
             if ("/api/posts".equals(path)) return posts(s);
             if ("/api/config".equals(path)) return config(ctx, s, body);
             if ("/api/check".equals(path)) return Checker.run(ctx);
+            if ("/api/comments".equals(path)) return comments(s, body);
             if ("/api/posts/read".equals(path)) return markRead(s);
             if ("/api/posts/clear".equals(path)) return clear(s);
             if ("/api/notify-test".equals(path)) {
@@ -172,6 +173,30 @@ public class Router {
         }
         o.put("ok", true);
         return o;
+    }
+
+    /** 拉某条说说的完整评论，并回写到缓存，下次打开还在。 */
+    private static JSONObject comments(Store s, String body) throws Exception {
+        JSONObject in = new JSONObject(body == null || body.length() == 0 ? "{}" : body);
+        String tid = in.optString("tid", "").trim();
+        if (tid.length() == 0) {
+            throw new Exception("缺少动态 id");
+        }
+        JSONObject res = Api.fetchComments(s.targetQq(), tid, s.cookie(), s.insecure());
+        JSONArray arr = res.optJSONArray("comments");
+        if (arr != null && arr.length() > 0) {
+            JSONArray posts = new JSONArray(s.postsJson());
+            for (int i = 0; i < posts.length(); i++) {
+                JSONObject p = posts.optJSONObject(i);
+                if (p != null && tid.equals(p.optString("id"))) {
+                    p.put("comments", arr);
+                    p.put("comment_count", Math.max(p.optInt("comment_count", 0), arr.length()));
+                    break;
+                }
+            }
+            s.setPostsJson(posts.toString());
+        }
+        return res;
     }
 
     private static JSONObject markRead(Store s) throws Exception {

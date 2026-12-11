@@ -212,7 +212,76 @@ public class Api {
         throw (last != null ? last : new ApiException("抓取失败，原因未知"));
     }
 
+    /**
+     * 单独拉一条说说的完整评论。
+     * 列表接口为了性能只会带一部分评论，经常出现「网页上有 4 条，App 里一条都没有」，
+     * 点开评论时再用详情接口补齐。
+     */
+    public static JSONObject fetchComments(String qq, String tid, String cookie, boolean insecure)
+            throws Exception {
+        String skey = findSkey(cookie);
+        if (skey.length() == 0) {
+            throw new ApiException("登录状态里找不到 skey，请重新登录");
+        }
+        int gtk = hash33(skey);
+
+        String url = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
+                + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                + "&tid=" + URLEncoder.encode(tid, "UTF-8")
+                + "&format=jsonp&g_tk=" + gtk
+                + "&callback=_preloadCallback&code_version=1&need_private_comment=1";
+
+        String body = get(url, cookie, "https://user.qzone.qq.com/" + qq, insecure);
+        JSONObject root = unwrap(body);
+
+        int code = root.optInt("code", 0);
+        JSONArray arr = parseComments(root);
+        if (arr.length() == 0) {
+            JSONObject data = root.optJSONObject("data");
+            if (data != null) arr = parseComments(data);
+        }
+        if (arr.length() == 0 && code != 0 && code != 200) {
+            throw new ApiException("拉取评论失败：" 
+                    + root.optString("message", root.optString("msg", String.valueOf(code))));
+        }
+
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("comments", arr);
+        out.put("count", arr.length());
+        return out;
+    }
+
     // ---------------- 解析 ----------------
+    /** 兼容 commentlist / comments 两种字段名，回复关系尽量还原。 */
+    private static JSONArray parseComments(JSONObject item) {
+        JSONArray out = new JSONArray();
+        if (item == null) return out;
+        JSONArray cl = item.optJSONArray("commentlist");
+        if (cl == null || cl.length() == 0) cl = item.optJSONArray("comments");
+        if (cl == null) return out;
+
+        for (int i = 0; i < cl.length(); i++) {
+            JSONObject c = cl.optJSONObject(i);
+            if (c == null) continue;
+            String ct = clean(c.optString("content", ""));
+            if (ct.length() == 0) continue;
+            try {
+                JSONObject co = new JSONObject();
+                co.put("name", c.optString("name", "好友"));
+                String replyTo = c.optString("reply_name", c.optString("rieger", ""));
+                if (replyTo.length() > 0 && !ct.startsWith("回复")) {
+                    ct = "回复 " + replyTo + "：" + ct;
+                }
+                co.put("text", ct);
+                co.put("at", Times.iso(c.optLong("createTime", c.optLong("create_time", 0))));
+                out.put(co);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
     private static String clean(String s) {
         if (s == null) return "";
         String t = EM_RE.matcher(s).replaceAll("");
@@ -267,23 +336,10 @@ public class Api {
             }
             p.put("images", images);
 
-            JSONArray comments = new JSONArray();
-            JSONArray cl = item.optJSONArray("commentlist");
-            if (cl != null) {
-                for (int i = 0; i < cl.length(); i++) {
-                    JSONObject c = cl.optJSONObject(i);
-                    if (c == null) continue;
-                    String ct = clean(c.optString("content", ""));
-                    if (ct.length() == 0) continue;
-                    JSONObject co = new JSONObject();
-                    co.put("name", c.optString("name", "好友"));
-                    co.put("text", ct);
-                    co.put("at", Times.iso(c.optLong("createTime", c.optLong("create_time", 0))));
-                    comments.put(co);
-                }
-            }
+            JSONArray comments = parseComments(item);
             p.put("comments", comments);
-            p.put("comment_count", Math.max(item.optInt("cmtnum", 0), comments.length()));
+            int cmtnum = item.optInt("cmtnum", item.optInt("comment_num", 0));
+            p.put("comment_count", Math.max(cmtnum, comments.length()));
             p.put("like_count", item.optInt("likenum", 0));
             p.put("forward_count", item.optInt("fwdnum", 0));
 
