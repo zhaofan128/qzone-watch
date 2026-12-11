@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>空间盯梢</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="mark">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <strong>空间盯梢</strong>
+        <span id="stateText">未连接</span>
+      </div>
+    </div>
+    <div class="state" id="stateChip"><i class="dot"></i><span id="stateChipText">未连接</span></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- 未登录引导 -->
+  <section class="hero" id="hero">
+    <div class="eyebrow">Step 1</div>
+    <h2>先连上他的 QQ 空间</h2>
+    <p>
+      点下面的按钮，在 App 里用小号登录一次 QQ 空间。登录成功后会自动保存，
+      之后每 30 分钟帮你检查一遍，有新动态直接弹通知。
+    </p>
+    <button class="btn primary" id="loginBtn">登录 QQ 空间</button>
+    <button class="btn" id="manualToggle">我手动填 Cookie</button>
+    <div class="manual-box" id="manualBox">
+      <textarea id="cookieInput" placeholder="uin=o0123456789; skey=xxx; p_skey=xxx;"></textarea>
+      <button class="btn primary" id="saveCookieBtn" style="width:100%;margin-top:8px">保存 Cookie</button>
+    </div>
+    <div class="warn-note">
+      只有「能看到这个空间」的账号才能读到内容。如果对方设置了仅好友可见，登录的号必须是他的好友。
+    </div>
+  </section>
+
+  <!-- 主内容 -->
+  <main class="grid hide" id="mainGrid">
+
+    <section class="panel feed">
+      <div class="feed-head">
+        <div>
+          <h2>动态</h2>
+          <p id="feedSub">正在读取…</p>
+        </div>
+        <div class="feed-actions">
+          <button class="btn ghost small" id="readBtn">全部已读</button>
+          <button class="btn primary" id="checkBtn">立即检查</button>
+        </div>
+      </div>
+
+      <div id="progress" style="display:none" class="loading-line"></div>
+      <div class="errbar" id="errBar"></div>
+      <div class="posts" id="postList"></div>
+      <div class="feed-foot">
+        <span>每轮比对最近 30 条</span>
+        <span id="footStat"></span>
+      </div>
+    </section>
+
+    <aside class="panel side">
+
+      <section class="block">
+        <div class="block-head">
+          <h2>监控对象</h2>
+          <span class="chip" id="targetChip">QQ</span>
+        </div>
+        <div class="target">
+          <img class="avatar" id="avatar" alt="" src="">
+          <div style="min-width:0">
+            <div class="target-name" id="targetName">—</div>
+            <div class="target-sub" id="targetSub">等待首次检查</div>
+          </div>
+        </div>
+        <label class="field">
+          <span>QQ 号</span>
+          <input id="targetQQ" type="text" inputmode="numeric" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>检查间隔（分钟，建议 30 以上）</span>
+          <input id="interval" type="number" min="5" max="1440" step="5">
+        </label>
+        <button class="btn primary" id="saveTargetBtn" style="width:100%">保存</button>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>登录状态</h2>
+          <span class="chip" id="cookieChip">未登录</span>
+        </div>
+        <p class="hint" id="cookieHint">还没有登录，上面点「登录 QQ 空间」即可。</p>
+        <div class="row-btns">
+          <button class="btn" id="reloginBtn">重新登录</button>
+          <button class="btn" id="testNotifyBtn">测试通知</button>
+        </div>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>提醒</h2>
+          <span class="chip" id="notifyChip">开</span>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <div class="label">新动态通知</div>
+            <div class="desc">发现新内容时弹系统通知</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="notifyToggle" checked>
+            <span></span>
+          </label>
+        </div>
+        <div class="toggle-row" style="margin-top:10px">
+          <div>
+            <div class="label">暂停检查</div>
+            <div class="desc">暂停后不再自动跑</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="pauseToggle">
+            <span></span>
+          </label>
+        </div>
+
+        <div class="toggle-row" style="margin-top:10px">
+          <div>
+            <div class="label">兼容模式</div>
+            <div class="desc">只在提示「证书校验没通过」时打开</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="insecureToggle">
+            <span></span>
+          </label>
+        </div>
+
+        <details class="acc">
+          <summary>后台被系统杀掉 / 通知不响？</summary>
+          <div class="body">
+            <div class="warn-note" style="margin-top:0">
+              在手机「设置 → 应用 → 空间盯梢」里打开：<br>
+              · 允许通知<br>
+              · 电池 → 不限制 / 允许后台活动<br><br>
+              国产系统（MIUI、EMUI、ColorOS）还需要在「自启动管理」里允许本应用自启动。
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>运行记录</h2>
+          <button class="btn small ghost" id="refreshLogsBtn">刷新</button>
+        </div>
+        <ul class="logs" id="logs">
+          <li><time>--:--</time><span>暂无记录</span></li>
+        </ul>
+      </section>
+
+    </aside>
+  </main>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+# ---- 运行数据：含 Cookie，绝对不要提交 ----
+desktop/data/
+data/
+*.state.json
+state.json.broken
+
+# ---- Android 构建中间产物与签名密钥 ----
+android/build/
+android/keystore.jks
+*.jks
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ---- 系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

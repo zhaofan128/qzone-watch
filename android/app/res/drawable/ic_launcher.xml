@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标：深色圆角底 + 绿色眼睛。用矢量绘制，任何分辨率都不糊。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 圆角矩形背景 -->
+    <path
+        android:fillColor="#111814"
+        android:pathData="M32,4 H76 A28,28 0 0 1 104,32 V76 A28,28 0 0 1 76,104 H32 A28,28 0 0 1 4,76 V32 A28,28 0 0 1 32,4 Z" />
+    <path
+        android:strokeColor="#30423A"
+        android:strokeWidth="2"
+        android:fillColor="#00000000"
+        android:pathData="M32,4 H76 A28,28 0 0 1 104,32 V76 A28,28 0 0 1 76,104 H32 A28,28 0 0 1 4,76 V32 A28,28 0 0 1 32,4 Z" />
+
+    <!-- 眼睛轮廓 -->
+    <path
+        android:strokeColor="#5FD39A"
+        android:strokeWidth="5"
+        android:fillColor="#00000000"
+        android:pathData="M22,54 A32,20 0 0 1 86,54 A32,20 0 0 1 22,54 Z" />
+
+    <!-- 瞳孔 -->
+    <path
+        android:fillColor="#5FD39A"
+        android:pathData="M54,44 A10,10 0 0 1 54,64 A10,10 0 0 1 54,44 Z" />
+</vector>
