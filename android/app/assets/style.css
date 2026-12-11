@@ -818,6 +818,43 @@ textarea {
   display: block;
 }
 
+/* 后台服务运行状态：一行小字，能看出服务到底活没活 */
+.runline {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 20px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-soft);
+  background: #0d0f11;
+}
+
+.runline.show {
+  display: flex;
+}
+
+.runline i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3fbf7f;
+  flex: 0 0 auto;
+}
+
+.runline.bad i {
+  background: #d0654f;
+}
+
+.runline.bad {
+  color: #d69a8e;
+}
+
+/* feed 内的提示条：贴边，不要侧栏那种上边距 */
+.feed .warn-strip {
+  margin: 10px 20px 0;
+}
+
 .errbar b {
   color: #f0c9c7;
   font-weight: 500;

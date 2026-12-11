@@ -205,7 +205,52 @@ function applyStatus(data) {
   $("notifyChip").textContent = cfg.notify_browser !== false ? "开" : "关";
   $("notifyChip").className = "chip" + (cfg.notify_browser !== false ? " on" : "");
 
+  renderRuntime(data.runtime);
   renderLogs(state.logs);
+}
+
+/* 秒数 → 简短中文 */
+function fmtShort(sec) {
+  if (sec == null) return "";
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return sec + " 秒前";
+  if (sec < 3600) return Math.floor(sec / 60) + " 分钟前";
+  return Math.floor(sec / 3600) + " 小时前";
+}
+
+/* 后台运行态：服务活没活、有没有被系统限电 */
+function renderRuntime(rt) {
+  rt = rt || {};
+  var cfg = state.config || {};
+  var needsBg = !!cfg.cookie_set && !cfg.paused;
+
+  var bw = $("batteryWarn");
+  if (bw) {
+    bw.style.display = (needsBg && rt.battery_ok === false) ? "flex" : "none";
+  }
+
+  var line = $("runLine");
+  if (!line) return;
+  line.classList.remove("show", "bad");
+  if (!needsBg) { line.innerHTML = ""; return; }
+
+  var parts = [];
+  var beat = rt.heartbeat_ago;
+  var alive = rt.service_running;
+  if (alive && (beat === null || beat === undefined || beat < 180)) {
+    parts.push("后台服务运行中");
+    if (beat !== null && beat !== undefined) parts.push("心跳 " + fmtShort(beat));
+  } else {
+    line.classList.add("bad");
+    parts.push("后台服务没在运行，只能等系统闹钟唤醒");
+  }
+  if (rt.power_save) parts.push("省电模式已开");
+  if (rt.interval_seconds) parts.push("每 " + Math.round(rt.interval_seconds / 60) + " 分钟检查");
+
+  line.innerHTML = "";
+  line.appendChild(el("i"));
+  line.appendChild(el("span", null, parts.join(" · ")));
+  line.classList.add("show");
 }
 
 function renderLogs(logs) {
@@ -356,24 +401,48 @@ function refresh(silent, force) {
   });
 }
 
-function runCheck() {
-  var btn = $("checkBtn");
-  if (btn.disabled) return;
-  btn.disabled = true;
-  $("progress").style.display = "block";
+var checking = false;
+var lastAutoCheckAt = 0;
 
-  api("/api/check").then(function (res) {
-    if (res.baseline) toast("已建立基线，读到 " + res.count + " 条历史动态", "ok");
-    else if (res.new_count) toast("发现 " + res.new_count + " 条新动态", "ok");
-    else toast("检查完成，没有新动态");
-    return refresh(true);
+/** 统一入口：silent=true 时不弹 toast、不占按钮，用于后台补检查 */
+function doCheck(opts) {
+  opts = opts || {};
+  if (checking) return Promise.resolve(null);
+  checking = true;
+
+  var btn = $("checkBtn");
+  if (!opts.silent) {
+    btn.disabled = true;
+    $("progress").style.display = "block";
+  }
+
+  return api("/api/check").then(function (res) {
+    if (!opts.silent) {
+      if (res && res.baseline) toast("已建立基线，读到 " + res.count + " 条历史动态", "ok");
+      else if (res && res.new_count) toast("发现 " + res.new_count + " 条新动态", "ok");
+      else toast("检查完了，没有新动态");
+    }
+    return refresh(true).then(function () { return res; });
   }).catch(function (e) {
-    toast(e.message, "bad");
+    if (!opts.silent) toast(e.message, "bad");
     return refresh(true);
   }).then(function () {
-    btn.disabled = false;
-    $("progress").style.display = "none";
+    checking = false;
+    if (!opts.silent) {
+      btn.disabled = false;
+      $("progress").style.display = "none";
+    }
   });
+}
+
+function runCheck() {
+  return doCheck({});
+}
+
+/** 上次检查过去了多少秒 */
+function lastCheckAge() {
+  var d = parseDate(state.meta && state.meta.last_check);
+  return d ? (Date.now() - d.getTime()) / 1000 : 1e9;
 }
 
 function saveTarget() {
@@ -441,6 +510,21 @@ function bind() {
     try { if (window.Native && Native.openNotifySettings) Native.openNotifySettings(); } catch (e) {}
   });
 
+  var obb = $("openBatteryBtn");
+  if (obb) obb.addEventListener("click", function () {
+    try {
+      if (window.Native && Native.openBatterySettings) Native.openBatterySettings();
+      else toast("请到系统设置里允许本应用后台运行", "bad");
+    } catch (e) {}
+  });
+
+  var oas = $("openAppSetBtn");
+  if (oas) oas.addEventListener("click", function () {
+    try {
+      if (window.Native && Native.openAppSettings) Native.openAppSettings();
+    } catch (e) {}
+  });
+
   $("testNotifyBtn").addEventListener("click", function () {
     api("/api/notify-test").then(function () {
       toast("已发一条测试通知，看看状态栏", "ok");
@@ -482,10 +566,38 @@ function boot() {
   if (ps) renderPosts(ps.posts || []);
 
   refresh(true, true);
-  setInterval(function () { refresh(true); }, 20000);
+  setInterval(poll, 20000);
 
-  // 从后台切回来时，原生层会调这个，立刻拉一次而不是干等轮询
+  // 从后台切回来时，原生层会调这个，立刻联网检查而不是干等轮询
   window.__forceRefresh = function () { return refresh(true, true); };
+  window.__checkNow = function (force) {
+    if (!state.config || !state.config.cookie_set) return refresh(true, true);
+    refresh(true);
+    // 刚查过就不重复打接口，免得开关 App 也在刷请求
+    if (!force && lastCheckAge() < 40) return Promise.resolve();
+    return doCheck({ silent: true });
+  };
+
+  // 页面重新可见时补一次，覆盖「熄屏期间被系统冻结」的情况
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") poll();
+  });
+}
+
+/** 轮询：拉本地缓存；如果已经过了检查点还没查，就自己补一次 */
+function poll() {
+  if (!isAndroid) { refresh(true); return; }
+  return refresh(true).then(function () {
+    var cfg = state.config;
+    if (!cfg || !cfg.cookie_set || cfg.paused) return;
+    if (document.visibilityState === "hidden") return;
+    if (state.nextCheckIn === null || state.nextCheckIn === undefined) return;
+    if (state.nextCheckIn > 0) return;
+    var now = Date.now();
+    if (now - lastAutoCheckAt < 60000) return;
+    lastAutoCheckAt = now;
+    doCheck({ silent: true });
+  });
 }
 
 boot();

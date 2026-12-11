@@ -63,6 +63,11 @@
       </div>
 
       <div id="progress" style="display:none" class="loading-line"></div>
+      <div class="warn-strip" id="batteryWarn" style="display:none">
+        <span>系统在限制后台运行，定时检查会被推迟</span>
+        <button class="mini-btn" id="openBatteryBtn">去设置</button>
+      </div>
+      <div class="runline" id="runLine"></div>
       <div class="errbar" id="errBar"></div>
       <div class="posts" id="postList"></div>
       <div class="feed-foot">
@@ -90,8 +95,8 @@
           <input id="targetQQ" type="text" inputmode="numeric" spellcheck="false">
         </label>
         <label class="field">
-          <span>检查间隔（分钟，建议 30 以上）</span>
-          <input id="interval" type="number" min="5" max="1440" step="5">
+          <span>检查间隔（分钟，最短 5）</span>
+          <input id="interval" type="number" min="5" max="1440" step="1">
         </label>
         <button class="btn primary" id="saveTargetBtn" style="width:100%">保存</button>
       </section>
@@ -154,11 +159,13 @@
           <summary>后台被系统杀掉 / 通知不响？</summary>
           <div class="body">
             <div class="warn-note" style="margin-top:0">
-              在手机「设置 → 应用 → 空间盯梢」里打开：<br>
-              · 允许通知<br>
-              · 电池 → 不限制 / 允许后台活动<br><br>
-              国产系统（MIUI、EMUI、ColorOS）还需要在「自启动管理」里允许本应用自启动。
+              按顺序做这三件事，缺一件都可能让定时检查失效：<br>
+              1. 通知权限：允许通知<br>
+              2. 电池：设为「不限制」/ 允许后台活动<br>
+              3. 自启动：在「自启动管理」里允许本应用<br><br>
+              省电模式下系统会强制冻结后台，检查间隔再短也没用。
             </div>
+            <button class="btn small" id="openAppSetBtn" style="margin-top:10px;width:100%">打开本应用的系统设置</button>
           </div>
         </details>
       </section>

@@ -56,20 +56,15 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
 
         ensureScheduled();
-        syncService();
-        maybeAskBattery();
         askNotificationPermission();
     }
 
-    /** 只在没有下一次、或下一次已过期时才重排闹钟。每次回前台都重排会把时间一直往后推。 */
+    /** 按「上次检查 + 间隔」重排。这个计算是幂等的，不会因为多开几次 App 就把时间往后推。 */
     private void ensureScheduled() {
         try {
             Store s = new Store(this);
             if (s.paused() || s.cookie().length() == 0) return;
-            long next = s.nextRunAt();
-            if (next <= 0 || next < System.currentTimeMillis()) {
-                Scheduler.schedule(this);
-            }
+            Scheduler.schedule(this);
         } catch (Exception ignored) {
         }
     }
@@ -106,18 +101,34 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 回到前台立刻让页面拉一次最新数据，不用干等 20 秒轮询 */
+    /**
+     * 回到前台立刻联网检查一次。
+     *
+     * 注意这里调的是 __checkNow 而不是 __forceRefresh：后者只读本地缓存，
+     * 联网不跑，所以以前打开 App 看到的一直是上次的旧内容。
+     */
     private void kickWebRefresh() {
         if (web == null) return;
         web.postDelayed(new Runnable() {
             public void run() {
                 try {
                     web.evaluateJavascript(
-                            "window.__forceRefresh && window.__forceRefresh()", null);
+                            "window.__checkNow && window.__checkNow(false)", null);
                 } catch (Exception ignored) {
                 }
             }
         }, 350);
+    }
+
+    /** 是否已豁免电池优化——没豁免的话 Doze 会把 5 分钟间隔压成 9 分钟以上 */
+    static boolean batteryOk(Activity a) {
+        try {
+            android.os.PowerManager pm =
+                    (android.os.PowerManager) a.getSystemService(POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName());
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private void askNotificationPermission() {
@@ -188,6 +199,45 @@ public class MainActivity extends Activity {
                 startActivity(i);
             } catch (Exception ignored) {
             }
+        }
+
+        /** 申请忽略电池优化。国产机上这一步比什么都管用。 */
+        @JavascriptInterface
+        public void openBatterySettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            Intent i = new Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+                            startActivity(i);
+                            return;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        startActivity(new Intent(
+                                android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        /** 直接打开本应用的系统详情页，自启动/后台限制都在附近 */
+        @JavascriptInterface
+        public void openAppSettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        i.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
         }
 
         @JavascriptInterface

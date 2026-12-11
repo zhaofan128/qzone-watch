@@ -72,7 +72,15 @@ public class Store {
         put("last_check", Times.nowIso());
         put("last_error", ok ? "" : (err == null ? "未知错误" : err));
         putNum("last_ok", ok ? 1 : 0);
+        sp.edit().putLong("last_check_at", System.currentTimeMillis()).apply();
     }
+
+    /** 上次检查的毫秒时间戳，用于按「上次 + 间隔」精确排下一次。 */
+    public long lastCheckAt() { return sp.getLong("last_check_at", 0L); }
+
+    /** 前台服务心跳，用来判断保活服务是否还活着。 */
+    public long heartbeatAt() { return sp.getLong("heartbeat_at", 0L); }
+    public void beat() { sp.edit().putLong("heartbeat_at", System.currentTimeMillis()).apply(); }
 
     public long nextRunAt() { return sp.getLong("next_run_at", 0L); }
     public void setNextRunAt(long v) { sp.edit().putLong("next_run_at", v).apply(); }

@@ -79,8 +79,31 @@ public class Router {
         m.put("count_all", all.length());
         o.put("meta", m);
 
-        if (s.cookie().length() > 0) o.put("next_check_in", Scheduler.secondsLeft(ctx));
-        else o.put("next_check_in", JSONObject.NULL);
+        o.put("next_check_in", s.cookie().length() > 0 ? Scheduler.secondsLeft(ctx) : JSONObject.NULL);
+
+        // 运行态：界面据此判断「服务是不是真的在跑」「有没有被系统掐住」
+        JSONObject run = new JSONObject();
+        run.put("service_running", MonitorService.running);
+        long beat = s.heartbeatAt();
+        run.put("heartbeat_ago", beat > 0
+                ? (System.currentTimeMillis() - beat) / 1000L : JSONObject.NULL);
+        boolean batteryOk = true;
+        boolean powerSave = false;
+        try {
+            if (ctx instanceof android.app.Activity) {
+                batteryOk = MainActivity.batteryOk((android.app.Activity) ctx);
+            }
+            android.os.PowerManager pm =
+                    (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && android.os.Build.VERSION.SDK_INT >= 21) {
+                powerSave = pm.isPowerSaveMode();
+            }
+        } catch (Exception ignored) {
+        }
+        run.put("battery_ok", batteryOk);
+        run.put("power_save", powerSave);
+        run.put("interval_seconds", s.interval() * 60L);
+        o.put("runtime", run);
 
         JSONArray logs = new JSONArray(s.logsJson());
         JSONArray brief = new JSONArray();

@@ -18,7 +18,32 @@ public class Checker {
     private static final int MAX_POSTS = 200;
     private static final int MAX_LOGS = 40;
 
-    public static synchronized JSONObject run(Context ctx) {
+    private static final Object LOCK = new Object();
+    private static long lastDoneAt = 0L;
+    private static String lastResult = null;
+
+    /**
+     * 串行 + 去重。
+     * 前台服务的循环、AlarmManager 的闹钟、界面上的「立即检查」可能同时打到这儿，
+     * 没有去重就会同一批动态弹两三次通知。3 秒内的重复调用直接复用上次结果。
+     */
+    public static JSONObject run(Context ctx) {
+        synchronized (LOCK) {
+            long now = System.currentTimeMillis();
+            if (lastResult != null && now - lastDoneAt < 3000L) {
+                try {
+                    return new JSONObject(lastResult);
+                } catch (Exception ignored) {
+                }
+            }
+            JSONObject res = runOnce(ctx);
+            lastResult = res.toString();
+            lastDoneAt = System.currentTimeMillis();
+            return res;
+        }
+    }
+
+    private static JSONObject runOnce(Context ctx) {
         Store s = new Store(ctx);
         JSONObject res = new JSONObject();
         String qq = s.targetQq();
