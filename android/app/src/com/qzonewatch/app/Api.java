@@ -225,31 +225,60 @@ public class Api {
         }
         int gtk = hash33(skey);
 
-        String url = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
-                + "?uin=" + URLEncoder.encode(qq, "UTF-8")
-                + "&tid=" + URLEncoder.encode(tid, "UTF-8")
-                + "&format=jsonp&g_tk=" + gtk
-                + "&callback=_preloadCallback&code_version=1&need_private_comment=1";
+        // 两个域名都试。h5 域名只回公开评论，user 域名能带私密评论（空间主人视角），
+        // 谁先回出内容用谁；都空就把最后一次的错误抛给界面，不再沉默地显示「没有评论」。
+        String[] bases = {
+                "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6",
+                "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
+        };
+        String lastErr = "";
+        for (String base : bases) {
+            try {
+                String url = base
+                        + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                        + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
+                        + "&tid=" + URLEncoder.encode(tid, "UTF-8")
+                        + "&format=jsonp&g_tk=" + gtk
+                        + "&callback=_preloadCallback&code_version=1"
+                        + "&need_private_comment=1&pos=0&num=50";
 
-        String body = get(url, cookie, "https://user.qzone.qq.com/" + qq, insecure);
-        JSONObject root = unwrap(body);
+                String body = get(url, cookie, "https://user.qzone.qq.com/" + qq, insecure);
+                JSONObject root = unwrap(body);
+                int code = root.optInt("code", 0);
 
-        int code = root.optInt("code", 0);
-        JSONArray arr = parseComments(root);
-        if (arr.length() == 0) {
-            JSONObject data = root.optJSONObject("data");
-            if (data != null) arr = parseComments(data);
+                JSONArray arr = parseComments(root);
+                if (arr.length() == 0) {
+                    JSONObject data = root.optJSONObject("data");
+                    if (data != null) {
+                        arr = parseComments(data);
+                        if (arr.length() == 0) {
+                            JSONObject sub = data.optJSONObject("data");
+                            if (sub != null) arr = parseComments(sub);
+                        }
+                    }
+                }
+
+                if (arr.length() == 0 && code != 0 && code != 200) {
+                    lastErr = root.optString("message",
+                            root.optString("msg", "接口返回 code " + code));
+                    continue;
+                }
+
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("comments", arr);
+                out.put("count", arr.length());
+                return out;
+
+            } catch (ApiException e) {
+                lastErr = e.getMessage();
+            } catch (Exception e) {
+                lastErr = "网络请求失败：" + e.getMessage();
+            }
         }
-        if (arr.length() == 0 && code != 0 && code != 200) {
-            throw new ApiException("拉取评论失败：" 
-                    + root.optString("message", root.optString("msg", String.valueOf(code))));
-        }
 
-        JSONObject out = new JSONObject();
-        out.put("ok", true);
-        out.put("comments", arr);
-        out.put("count", arr.length());
-        return out;
+        throw new ApiException(lastErr.length() > 0
+                ? lastErr : "接口没有返回评论内容，这条可能设了评论权限");
     }
 
     // ---------------- 解析 ----------------

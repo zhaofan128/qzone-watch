@@ -23,7 +23,51 @@ public class MainActivity extends Activity {
     static boolean needReload = false;
 
     private WebView web;
-    private final ExecutorService pool = Executors.newFixedThreadPool(3);
+    private final ExecutorService pool = Executors.newFixedThreadPool(5);
+    private final android.os.Handler pushHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile boolean pushing = false;
+
+    /**
+     * 每 10 秒把最新状态主动推给网页。
+     *
+     * WebView 里的 setInterval 在部分系统/省电策略下会被冻结，界面就会出现
+     * 「心跳一直停在同一秒，切到后台再回来才跳一下」。原生这边用 Handler 推，
+     * 不依赖网页计时器，网页解冻的第一时间就能拿到最新数字。
+     */
+    private final Runnable pushTick = new Runnable() {
+        public void run() {
+            if (pushing) return;
+            pushing = true;
+            try {
+                pool.execute(new Runnable() {
+                    public void run() {
+                        final String js;
+                        try {
+                            JSONObject st = Router.handle(MainActivity.this, "/api/status", "{}");
+                            js = "window.__pushStatus&&window.__pushStatus("
+                                    + JSONObject.quote(st.toString()) + ")";
+                        } catch (Throwable t) {
+                            pushing = false;
+                            return;
+                        }
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                try {
+                                    if (web != null) web.evaluateJavascript(js, null);
+                                } catch (Exception ignored) {
+                                }
+                                pushing = false;
+                            }
+                        });
+                    }
+                });
+            } catch (Exception e) {
+                pushing = false;
+            }
+            pushHandler.postDelayed(this, 10000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -153,6 +197,16 @@ public class MainActivity extends Activity {
         ensureScheduled();
         syncService();
         kickWebRefresh();
+
+        // 页面活着的时候每 10 秒推一次状态，别指望网页自己的定时器
+        pushHandler.removeCallbacks(pushTick);
+        pushHandler.postDelayed(pushTick, 3000);
+    }
+
+    @Override
+    protected void onPause() {
+        pushHandler.removeCallbacks(pushTick);
+        super.onPause();
     }
 
     @Override

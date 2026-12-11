@@ -22,10 +22,20 @@ function call(path, body) {
   return new Promise(function (resolve) {
     if (!isAndroid) { resolve({ ok: false, error: "需要在 App 内使用" }); return; }
     var id = "c" + (++seq);
-    pending[id] = resolve;
+    var timer = setTimeout(function () {
+      // 原生层万一没回调，不能让 Promise 一直挂着，否则整个界面就停在旧数据上
+      if (!pending[id]) return;
+      delete pending[id];
+      resolve({ ok: false, error: "请求超时，请稍后重试" });
+    }, 25000);
+    pending[id] = function (data) {
+      clearTimeout(timer);
+      resolve(data);
+    };
     try {
       Native.post(path, JSON.stringify(body || {}), id);
     } catch (e) {
+      clearTimeout(timer);
       delete pending[id];
       resolve({ ok: false, error: String(e) });
     }
@@ -127,6 +137,7 @@ function applyStatus(data) {
   state.meta = data.meta || {};
   state.logs = data.logs || [];
   state.nextCheckIn = data.next_check_in;
+  state.statusAt = Date.now();
 
   var cfg = state.config;
   var chip = $("stateChip");
@@ -167,8 +178,9 @@ function applyStatus(data) {
   var qq = cfg.target_qq || "—";
   $("targetName").textContent = cfg.nickname || qq;
   $("targetChip").textContent = cfg.nickname ? qq : "QQ";
-  $("targetQQ").value = qq;
-  $("interval").value = cfg.interval_minutes || 30;
+  // 原生层现在每 10 秒推一次状态，正在输入时别把用户打的字覆盖掉
+  if (document.activeElement !== $("targetQQ")) $("targetQQ").value = qq;
+  if (document.activeElement !== $("interval")) $("interval").value = cfg.interval_minutes || 30;
 
   var av = $("avatar");
   av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + qq;
@@ -219,8 +231,18 @@ function fmtShort(sec) {
 }
 
 /* 后台运行态：服务活没活、有没有被系统限电 */
+var runtimeSnap = { rt: null, at: 0 };
+
 function renderRuntime(rt) {
-  rt = rt || {};
+  // 只记下「这份数字是什么时候拿到的」，显示时按本地流逝补上秒数。
+  // 这样即使 WebView 的定时器被系统冻结，心跳也不会停在一个死数字上。
+  runtimeSnap.rt = rt || {};
+  runtimeSnap.at = Date.now();
+  paintRuntime();
+}
+
+function paintRuntime() {
+  var rt = runtimeSnap.rt || {};
   var cfg = state.config || {};
   var needsBg = !!cfg.cookie_set && !cfg.paused;
 
@@ -231,27 +253,62 @@ function renderRuntime(rt) {
 
   var line = $("runLine");
   if (!line) return;
-  line.classList.remove("show", "bad");
-  if (!needsBg) { line.innerHTML = ""; return; }
+  if (!needsBg) {
+    line.innerHTML = "";
+    line.classList.remove("show", "bad");
+    return;
+  }
 
   var parts = [];
   var beat = rt.heartbeat_ago;
+  if (beat !== null && beat !== undefined && runtimeSnap.at) {
+    beat = beat + Math.floor((Date.now() - runtimeSnap.at) / 1000);
+  }
   var alive = rt.service_running;
-  if (alive && (beat === null || beat === undefined || beat < 180)) {
+  var bad = !(alive && (beat === null || beat === undefined || beat < 180));
+
+  if (!bad) {
     parts.push("后台服务运行中");
     if (beat !== null && beat !== undefined) parts.push("心跳 " + fmtShort(beat));
   } else {
-    line.classList.add("bad");
     parts.push("后台服务没在运行，只能等系统闹钟唤醒");
   }
   if (rt.power_save) parts.push("省电模式已开");
   if (rt.interval_seconds) parts.push("每 " + Math.round(rt.interval_seconds / 60) + " 分钟检查");
 
-  line.innerHTML = "";
-  line.appendChild(el("i"));
-  line.appendChild(el("span", null, parts.join(" · ")));
+  var text = parts.join(" · ");
+  var span = line.querySelector("span");
+  if (!span) {
+    line.innerHTML = "";
+    line.appendChild(el("i"));
+    span = el("span");
+    line.appendChild(span);
+  }
+  if (span.textContent !== text) span.textContent = text;
   line.classList.add("show");
+  line.classList.toggle("bad", bad);
+
+  paintNextCheck();
 }
+
+/* 倒计时也按本地时间走，不然「4 分钟后」会一直停在原地 */
+function paintNextCheck() {
+  var cfg = state.config || {};
+  if (!cfg.cookie_set) return;
+  var left = state.nextCheckIn;
+  if (left != null && state.statusAt) {
+    left = left - Math.floor((Date.now() - state.statusAt) / 1000);
+  }
+  var sub = $("targetSub");
+  if (!sub) return;
+  var last = state.meta && state.meta.last_check
+    ? "上次 " + fmtAgo(state.meta.last_check)
+    : "还没有检查过";
+  sub.textContent = last + " · " + fmtLeft(left);
+}
+
+// 纯本地显示用：每秒让「心跳 N 秒前」自己往前走，不产生任何请求
+setInterval(paintRuntime, 1000);
 
 function renderLogs(logs) {
   var ul = $("logs");
@@ -318,67 +375,66 @@ function buildPost(p) {
     card.appendChild(rp);
   }
 
+  // 列表接口经常只回 cmtnum=0、正文一条不给，但网页上其实有评论。
+  // 所以入口无条件显示，点开时再用详情接口现拉。
   var cmtTotal = p.comment_count || (p.comments ? p.comments.length : 0);
   var cmtList = (p.comments || []).slice(0);
-  if (cmtTotal > 0 || cmtList.length > 0) {
-    var box2 = el("div", "comments");
-    var open = false;
-    var loaded = false;
+  var box2 = el("div", "comments");
+  var cmtOpen = false;
+  var loaded = false;
 
-    function paintComments(list) {
-      box2.innerHTML = "";
-      list.forEach(function (c) {
-        var line = el("div", "comment");
-        line.appendChild(el("b", null, c.name + "："));
-        line.appendChild(document.createTextNode(c.text));
-        box2.appendChild(line);
-      });
-    }
+  function paintComments(list) {
+    box2.innerHTML = "";
+    list.forEach(function (c) {
+      var line = el("div", "comment");
+      line.appendChild(el("b", null, c.name + "："));
+      line.appendChild(document.createTextNode(c.text));
+      box2.appendChild(line);
+    });
+  }
 
-    var btn = el("button", "cmt-toggle");
-    function cmtLabel() {
-      if (open) return "收起评论";
-      if (!cmtList.length) return "查看 " + (cmtTotal || 0) + " 条评论";
-      if (cmtTotal > cmtList.length) return "查看全部 " + cmtTotal + " 条评论";
-      return "查看 " + cmtList.length + " 条评论";
-    }
+  var btn = el("button", "cmt-toggle");
+  function cmtLabel() {
+    if (cmtOpen) return "收起评论";
+    if (!cmtList.length) return cmtTotal ? "查看 " + cmtTotal + " 条评论" : "查看评论";
+    if (cmtTotal > cmtList.length) return "查看全部 " + cmtTotal + " 条评论";
+    return "查看 " + cmtList.length + " 条评论";
+  }
 
-    paintComments(cmtList);
+  paintComments(cmtList);
+  btn.textContent = cmtLabel();
+
+  btn.addEventListener("click", function () {
+    cmtOpen = !cmtOpen;
+    box2.classList.toggle("open", cmtOpen);
     btn.textContent = cmtLabel();
+    if (!cmtOpen || loaded) return;
+    // 已经有全量就别再打接口
+    if (cmtList.length > 0 && cmtTotal > 0 && cmtList.length >= cmtTotal) return;
 
-    btn.addEventListener("click", function () {
-      open = !open;
-      box2.classList.toggle("open", open);
-      btn.textContent = cmtLabel();
-      if (!open || loaded) return;
-      // 列表接口常常只给一部分甚至一条都不给，点开时再拉全量
-      if (cmtList.length > 0 && cmtList.length >= cmtTotal) return;
-
-      loaded = true;
-      btn.textContent = "正在拉取评论…";
-      api("/api/comments", { tid: p.id }).then(function (res) {
-        var list = res.comments || [];
-        if (list.length) {
-          cmtList = list;
-          cmtTotal = Math.max(cmtTotal, list.length);
-          paintComments(list);
-          btn.textContent = cmtLabel();
-        } else if (!cmtList.length) {
-          btn.textContent = "没有拉到评论";
-          loaded = false;
-        } else {
-          btn.textContent = cmtLabel();
-        }
-      }).catch(function (e) {
+    loaded = true;
+    btn.textContent = "正在拉取评论…";
+    api("/api/comments", { tid: p.id }).then(function (res) {
+      var list = res.comments || [];
+      if (list.length) {
+        cmtList = list;
+        cmtTotal = Math.max(cmtTotal, list.length);
+        paintComments(list);
+        btn.textContent = cmtLabel();
+      } else {
         loaded = false;
         btn.textContent = cmtLabel();
-        toast("评论没拉到：" + e.message, "bad");
-      });
+        toast("这条没拉到评论，可以点「打开原动态」看", "bad");
+      }
+    }).catch(function (e) {
+      loaded = false;
+      btn.textContent = cmtLabel();
+      toast("评论没拉到：" + e.message, "bad");
     });
+  });
 
-    card.appendChild(btn);
-    card.appendChild(box2);
-  }
+  card.appendChild(btn);
+  card.appendChild(box2);
 
   var foot = el("div", "post-foot");
   if (p.like_count) foot.appendChild(el("span", "foot-stat", "赞 " + p.like_count));
@@ -617,6 +673,14 @@ function boot() {
 
   // 从后台切回来时，原生层会调这个，立刻联网检查而不是干等轮询
   window.__forceRefresh = function () { return refresh(true, true); };
+
+  // 原生每 10 秒推一次状态：不依赖网页定时器，心跳和后台状态不会卡住不动
+  window.__pushStatus = function (json) {
+    try {
+      var st = typeof json === "string" ? JSON.parse(json) : json;
+      if (st && st.ok !== false) applyStatus(st);
+    } catch (e) { }
+  };
   window.__checkNow = function (force) {
     if (!state.config || !state.config.cookie_set) return refresh(true, true);
     refresh(true);
