@@ -322,6 +322,27 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** App 内打开：沿用已保存的登录态，看评论不用再登一次 */
+        @JavascriptInterface
+        public void openInner(final String url) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(MainActivity.this, WebActivity.class);
+                        i.putExtra(WebActivity.EXTRA_URL, url);
+                        i.putExtra(WebActivity.EXTRA_TITLE, "动态详情");
+                        startActivity(i);
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url)));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            });
+        }
+
         @JavascriptInterface
         public void openUrl(final String url) {
             runOnUiThread(new Runnable() {

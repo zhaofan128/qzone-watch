@@ -424,14 +424,30 @@ function buildPost(p) {
       } else {
         loaded = false;
         btn.textContent = cmtLabel();
-        toast("这条没拉到评论，可以点「打开原动态」看", "bad");
+        showCommentFallback();
       }
     }).catch(function (e) {
       loaded = false;
       btn.textContent = cmtLabel();
-      toast("评论没拉到：" + e.message, "bad");
+      showCommentFallback(e.message);
     });
   });
+
+  /** 接口不给评论时的兜底：直接在 App 内打开这条动态，登录态沿用 */
+  function showCommentFallback(reason) {
+    box2.innerHTML = "";
+    var tip = el("div", "comment-empty");
+    tip.appendChild(document.createTextNode(
+      reason ? "评论接口没返回内容（" + reason + "）。" : "评论接口没返回内容。"));
+    var a = el("a", null, "在原动态里看评论 ↗");
+    a.href = "javascript:void(0)";
+    a.addEventListener("click", function () { openPost(p.url); });
+    tip.appendChild(a);
+    box2.appendChild(tip);
+    box2.classList.add("open");
+    cmtOpen = true;
+    btn.textContent = cmtLabel();
+  }
 
   card.appendChild(btn);
   card.appendChild(box2);
@@ -442,8 +458,7 @@ function buildPost(p) {
   var open = el("a", null, "打开原动态 ↗");
   open.href = "javascript:void(0)";
   open.addEventListener("click", function () {
-    if (isAndroid) Native.openUrl(p.url);
-    else window.open(p.url, "_blank");
+    openPost(p.url);
   });
   foot.appendChild(open);
   card.appendChild(foot);
@@ -478,6 +493,16 @@ function renderPosts(posts) {
 function openLightbox(src) {
   $("lightboxImg").src = src;
   $("lightbox").classList.add("show");
+}
+
+/* 打开原动态：优先 App 内置浏览器（自动带上登录态），否则退回系统浏览器 */
+function openPost(url) {
+  if (!url) return;
+  try {
+    if (isAndroid && Native.openInner) { Native.openInner(url); return; }
+    if (isAndroid && Native.openUrl) { Native.openUrl(url); return; }
+  } catch (e) { }
+  window.open(url, "_blank");
 }
 
 /* ---------------- 动作 ---------------- */

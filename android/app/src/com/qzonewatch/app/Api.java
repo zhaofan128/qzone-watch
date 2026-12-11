@@ -242,7 +242,8 @@ public class Api {
                         + "&callback=_preloadCallback&code_version=1"
                         + "&need_private_comment=1&pos=0&num=50";
 
-                String body = get(url, cookie, "https://user.qzone.qq.com/" + qq, insecure);
+                String body = get(url, cookie,
+                        "https://user.qzone.qq.com/" + qq + "/mood/" + tid, insecure);
                 JSONObject root = unwrap(body);
                 int code = root.optInt("code", 0);
 

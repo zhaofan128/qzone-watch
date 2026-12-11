@@ -18,7 +18,7 @@
 - **前台服务内置检查循环**：每 20 秒判一次到点没有，到点就查；配合精确闹钟兜底，进程被杀也能被叫醒
 - **只推新增**：首次运行把已有说说读进来做基线，不会把历史内容当新动态轰炸
 - **推送内容完整**：原文、配图数量、原动态链接
-- **评论可展开**：列表接口经常一条评论都不回，点「查看评论」会单独拉全量并缓存
+- **评论可展开**：先试评论接口，拿不到就在 App 内打开原动态网页（自动带登录态），评论一定看得全
 - 桌面版支持多种推送通道：Server酱、Bark、企业微信、钉钉、飞书、任意 webhook
 - 数据只存在本地（手机 App 私有目录 / 电脑上的 `data/state.json`），不经任何第三方服务器
 - 纯原生实现，无第三方依赖，APK 只有 45 KB
@@ -37,7 +37,7 @@
 
 ## Android 版
 
-**安装包**：[下载最新版 Releases](https://github.com/zhaofan128/qzone-watch/releases/latest)（当前 v1.4，53 KB，Android 7.0+），仓库里的 [`android/QzoneWatch.apk`](android/QzoneWatch.apk) 为同版本副本，也可从 Actions 的 Artifacts 下载构建产物。
+**安装包**：[下载最新版 Releases](https://github.com/zhaofan128/qzone-watch/releases/latest)（当前 v1.5，57 KB，Android 7.0+），仓库里的 [`android/QzoneWatch.apk`](android/QzoneWatch.apk) 为同版本副本，也可从 Actions 的 Artifacts 下载构建产物。
 
 想自己编译：
 

@@ -764,6 +764,20 @@ textarea {
   font-weight: 500;
 }
 
+/* 评论接口没返回内容时的兜底提示 */
+.comment-empty {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--muted);
+  padding: 2px 0;
+}
+
+.comment-empty a {
+  color: var(--accent);
+  text-decoration: none;
+  margin-left: 2px;
+}
+
 .post-foot {
   display: flex;
   align-items: center;
