@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 打 tag 时要自动发 Release，需要写权限；默认的 GITHUB_TOKEN 是只读的
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
