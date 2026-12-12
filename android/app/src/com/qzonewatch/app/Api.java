@@ -313,16 +313,30 @@ public class Api {
                     continue;
                 }
 
+                // 昵称必须从说说的作者信息里取。
+                // 接口顶层的 nickname 在部分账号组合下是「登录账号」的昵称，
+                // 直接拿来当目标昵称会变成「用 A 的号看 B，B 显示成 A 的名字」。
+                String nickname = "";
                 JSONArray posts = new JSONArray();
                 for (int i = 0; i < list.length(); i++) {
                     JSONObject item = list.optJSONObject(i);
                     if (item == null) continue;
+                    if (nickname.length() == 0) {
+                        String author = item.optString("uin", "").trim();
+                        String nm = item.optString("name", "").trim();
+                        if (nm.length() > 0 && (author.length() == 0 || author.equals(qq))) {
+                            nickname = nm;
+                        }
+                    }
                     JSONObject p = normalize(item, qq);
                     if (p != null) posts.put(p);
                 }
+                if (nickname.length() == 0) {
+                    nickname = root.optString("hostname", "").trim();
+                }
                 JSONObject out = new JSONObject();
                 out.put("posts", posts);
-                out.put("nickname", root.optString("nickname", root.optString("name", "")));
+                out.put("nickname", nickname);
                 out.put("code", code);
                 out.put("strategy", "msglist_v6/uin=" + uinMode);
                 return out;

@@ -486,18 +486,25 @@ def fetch_moods(target_qq, cookie, num=30, timeout=15, client=None, uin_mode="ta
             last_err = QzoneError("没有解析到说说列表，接口可能已变更", str(data)[:300])
             continue
 
+        # 昵称必须取自说说的作者信息。
+        # 接口顶层的 nickname 在部分账号组合下是「登录账号」的昵称，
+        # 直接用它会把目标显示成正在看的那个号。
         nickname = ""
-        for key in ("nickname", "name", "hostname"):
-            if data.get(key):
-                nickname = str(data[key])
-                break
-
         posts = []
         for item in msglist:
-            if isinstance(item, dict):
-                p = _normalize_post(item, target_qq)
-                if p:
-                    posts.append(p)
+            if not isinstance(item, dict):
+                continue
+            if not nickname:
+                author = str(_pick(item, "uin", default="") or "").strip()
+                nm = str(_pick(item, "name", default="") or "").strip()
+                if nm and (not author or author == target_qq):
+                    nickname = nm
+            p = _normalize_post(item, target_qq)
+            if p:
+                posts.append(p)
+
+        if not nickname:
+            nickname = str(data.get("hostname") or "").strip()
 
         meta = {
             "code": code,
