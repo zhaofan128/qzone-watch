@@ -57,6 +57,22 @@ public class Api {
         return findSkey(cookie).length() > 0;
     }
 
+    /** 登录账号自己的 QQ 号。空间 Cookie 里存的是 uin=o0123456789 这种形式。 */
+    public static String selfUin(String cookie) {
+        if (cookie == null) return "";
+        for (String part : cookie.split(";")) {
+            String p = part.trim();
+            int i = p.indexOf('=');
+            if (i <= 0) continue;
+            String k = p.substring(0, i).trim();
+            if (!"uin".equals(k) && !"p_uin".equals(k) && !"ptui_loginuin".equals(k)) continue;
+            String v = p.substring(i + 1).trim().replace("\"", "");
+            if (v.startsWith("o") || v.startsWith("O")) v = v.substring(1);
+            if (v.matches("\\d{5,12}")) return v;
+        }
+        return "";
+    }
+
     /** hash33：QQ 空间用它把 skey 换算成 g_tk。 */
     public static int hash33(String s) {
         int h = 5381;
@@ -88,11 +104,21 @@ public class Api {
 
     private static String get(String urlStr, String cookie, String referer, boolean insecure)
             throws Exception {
+        return request(urlStr, null, cookie, referer, insecure);
+    }
+
+    private static String post(String urlStr, String form, String cookie, String referer,
+                              boolean insecure) throws Exception {
+        return request(urlStr, form, cookie, referer, insecure);
+    }
+
+    private static String request(String urlStr, String form, String cookie, String referer,
+                                  boolean insecure) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
+            conn.setRequestMethod(form == null ? "GET" : "POST");
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("User-Agent", UA);
@@ -101,6 +127,11 @@ public class Api {
             conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
             conn.setRequestProperty("Cookie", cookie);
             conn.setInstanceFollowRedirects(true);
+            if (form != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type",
+                        "application/x-www-form-urlencoded; charset=UTF-8");
+            }
 
             if (insecure && conn instanceof javax.net.ssl.HttpsURLConnection) {
                 javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
@@ -110,6 +141,10 @@ public class Api {
                         return true;
                     }
                 });
+            }
+
+            if (form != null) {
+                conn.getOutputStream().write(form.getBytes("UTF-8"));
             }
 
             int code = conn.getResponseCode();
@@ -214,8 +249,10 @@ public class Api {
 
     /**
      * 单独拉一条说说的完整评论。
-     * 列表接口为了性能只会带一部分评论，经常出现「网页上有 4 条，App 里一条都没有」，
-     * 点开评论时再用详情接口补齐。
+     *
+     * 关键参数：uin 必须是「登录账号自己」，hostuin 才是被看的那个 QQ。
+     * 两个都填目标 QQ 时接口只回 code=0、commentlist 为空——这是评论一直拉不到的根因。
+     * 列表接口为了性能也只带一部分评论，所以点开评论时统一走这里补齐。
      */
     public static JSONObject fetchComments(String qq, String tid, String cookie, boolean insecure)
             throws Exception {
@@ -224,62 +261,80 @@ public class Api {
             throw new ApiException("登录状态里找不到 skey，请重新登录");
         }
         int gtk = hash33(skey);
+        String self = selfUin(cookie);
+        if (self.length() == 0) self = qq;
 
-        // 两个域名都试。h5 域名只回公开评论，user 域名能带私密评论（空间主人视角），
-        // 谁先回出内容用谁；都空就把最后一次的错误抛给界面，不再沉默地显示「没有评论」。
-        String[] bases = {
-                "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6",
-                "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
-        };
+        String referer = "https://user.qzone.qq.com/" + qq + "/mood/" + tid;
+        String base = "https://user.qzone.qq.com/proxy/domain/taotao.qq.com"
+                + "/cgi-bin/emotion_cgi_msgdetail_v6";
         String lastErr = "";
-        for (String base : bases) {
-            try {
-                String url = base
-                        + "?uin=" + URLEncoder.encode(qq, "UTF-8")
-                        + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
-                        + "&tid=" + URLEncoder.encode(tid, "UTF-8")
-                        + "&format=jsonp&g_tk=" + gtk
-                        + "&callback=_preloadCallback&code_version=1"
-                        + "&need_private_comment=1&pos=0&num=50";
 
-                String body = get(url, cookie,
-                        "https://user.qzone.qq.com/" + qq + "/mood/" + tid, insecure);
-                JSONObject root = unwrap(body);
-                int code = root.optInt("code", 0);
+        // 先按空间网页版的做法走 POST 表单，参数最全，能带出私密评论
+        try {
+            String form = "tid=" + URLEncoder.encode(tid, "UTF-8")
+                    + "&uin=" + URLEncoder.encode(self, "UTF-8")
+                    + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&t1_source=1&not_trunc_con=1&code_version=1"
+                    + "&format=json&need_private_comment=1&pos=0&num=50"
+                    + "&qzreferrer=" + URLEncoder.encode("https://user.qzone.qq.com/" + self, "UTF-8")
+                    + "&g_tk=" + gtk;
+            JSONObject root = unwrap(post(base + "?g_tk=" + gtk, form, cookie, referer, insecure));
+            JSONArray arr = commentsOf(root);
+            if (arr.length() > 0) return okComments(arr);
+            if (commentCount(root) == 0) return okComments(arr); // 接口确认这条没有评论
+            lastErr = root.optString("message",
+                    root.optString("msg", "接口没给出评论正文"));
+        } catch (ApiException e) {
+            lastErr = e.getMessage();
+        } catch (Exception e) {
+            lastErr = "网络请求失败：" + e.getMessage();
+        }
 
-                JSONArray arr = parseComments(root);
-                if (arr.length() == 0) {
-                    JSONObject data = root.optJSONObject("data");
-                    if (data != null) {
-                        arr = parseComments(data);
-                        if (arr.length() == 0) {
-                            JSONObject sub = data.optJSONObject("data");
-                            if (sub != null) arr = parseComments(sub);
-                        }
-                    }
-                }
-
-                if (arr.length() == 0 && code != 0 && code != 200) {
-                    lastErr = root.optString("message",
-                            root.optString("msg", "接口返回 code " + code));
-                    continue;
-                }
-
-                JSONObject out = new JSONObject();
-                out.put("ok", true);
-                out.put("comments", arr);
-                out.put("count", arr.length());
-                return out;
-
-            } catch (ApiException e) {
-                lastErr = e.getMessage();
-            } catch (Exception e) {
-                lastErr = "网络请求失败：" + e.getMessage();
-            }
+        // 再退回 GET jsonp，老接口实现只认这一种
+        try {
+            String url = base
+                    + "?uin=" + URLEncoder.encode(self, "UTF-8")
+                    + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&tid=" + URLEncoder.encode(tid, "UTF-8")
+                    + "&format=jsonp&g_tk=" + gtk
+                    + "&callback=_preloadCallback&code_version=1"
+                    + "&need_private_comment=1&pos=0&num=50";
+            JSONArray arr = commentsOf(unwrap(get(url, cookie, referer, insecure)));
+            if (arr.length() > 0) return okComments(arr);
+        } catch (Exception ignored) {
         }
 
         throw new ApiException(lastErr.length() > 0
                 ? lastErr : "接口没有返回评论内容，这条可能设了评论权限");
+    }
+
+    private static JSONObject okComments(JSONArray arr) throws Exception {
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("comments", arr);
+        out.put("count", arr.length());
+        return out;
+    }
+
+    /** 详情接口的评论在 data 里，偶尔还套一层 data.data。 */
+    private static JSONArray commentsOf(JSONObject root) {
+        JSONArray arr = parseComments(root);
+        if (arr.length() > 0) return arr;
+        JSONObject data = root.optJSONObject("data");
+        if (data != null) {
+            arr = parseComments(data);
+            if (arr.length() > 0) return arr;
+            JSONObject sub = data.optJSONObject("data");
+            if (sub != null) return parseComments(sub);
+        }
+        return new JSONArray();
+    }
+
+    private static int commentCount(JSONObject root) {
+        int n = root.optInt("cmtnum", -1);
+        JSONObject data = root.optJSONObject("data");
+        if (n < 0 && data != null) n = data.optInt("cmtnum", -1);
+        return n;
     }
 
     // ---------------- 解析 ----------------
@@ -294,22 +349,34 @@ public class Api {
         for (int i = 0; i < cl.length(); i++) {
             JSONObject c = cl.optJSONObject(i);
             if (c == null) continue;
-            String ct = clean(c.optString("content", ""));
-            if (ct.length() == 0) continue;
-            try {
-                JSONObject co = new JSONObject();
-                co.put("name", c.optString("name", "好友"));
-                String replyTo = c.optString("reply_name", c.optString("rieger", ""));
-                if (replyTo.length() > 0 && !ct.startsWith("回复")) {
-                    ct = "回复 " + replyTo + "：" + ct;
+            addComment(out, c);
+            // 评论下的回复是另一层结构，字段名 list_3；不展开会看着像少了一半评论
+            JSONArray replies = c.optJSONArray("list_3");
+            if (replies != null) {
+                for (int j = 0; j < replies.length(); j++) {
+                    addComment(out, replies.optJSONObject(j));
                 }
-                co.put("text", ct);
-                co.put("at", Times.iso(c.optLong("createTime", c.optLong("create_time", 0))));
-                out.put(co);
-            } catch (Exception ignored) {
             }
         }
         return out;
+    }
+
+    private static void addComment(JSONArray out, JSONObject c) {
+        if (c == null) return;
+        String ct = clean(c.optString("content", ""));
+        if (ct.length() == 0) return;
+        try {
+            JSONObject co = new JSONObject();
+            co.put("name", c.optString("name", "好友"));
+            String replyTo = c.optString("reply_name", c.optString("rieger", ""));
+            if (replyTo.length() > 0 && !ct.startsWith("回复")) {
+                ct = "回复 " + replyTo + "：" + ct;
+            }
+            co.put("text", ct);
+            co.put("at", Times.iso(c.optLong("createTime", c.optLong("create_time", 0))));
+            out.put(co);
+        } catch (Exception ignored) {
+        }
     }
 
     private static String clean(String s) {

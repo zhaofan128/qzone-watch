@@ -487,6 +487,8 @@ function buildPost(p) {
   paintComments(cmtList);
   btn.textContent = cmtLabel();
 
+  var loading = false;
+
   btn.addEventListener("click", function () {
     cmtOpen = !cmtOpen;
     box2.classList.toggle("open", cmtOpen);
@@ -494,38 +496,54 @@ function buildPost(p) {
     if (!cmtOpen || loaded) return;
     // 已经有全量就别再打接口
     if (cmtList.length > 0 && cmtTotal > 0 && cmtList.length >= cmtTotal) return;
+    loadComments();
+  });
 
+  function loadComments() {
+    if (loading) return;
+    loading = true;
     loaded = true;
     btn.textContent = "正在拉取评论…";
     api("/api/comments", { tid: p.id, qq: p.target_qq || "" }).then(function (res) {
+      loading = false;
       var list = res.comments || [];
       if (list.length) {
         cmtList = list;
         cmtTotal = Math.max(cmtTotal, list.length);
         paintComments(list);
         btn.textContent = cmtLabel();
+      } else if (res.ok && res.count === 0) {
+        // 接口明确回了 0 条，不是拉取失败
+        box2.innerHTML = "";
+        box2.appendChild(el("div", "comment-empty", "这条还没有评论"));
+        box2.classList.add("open");
+        cmtOpen = true;
+        btn.textContent = cmtLabel();
       } else {
         loaded = false;
-        btn.textContent = cmtLabel();
         showCommentFallback();
       }
     }).catch(function (e) {
+      loading = false;
       loaded = false;
-      btn.textContent = cmtLabel();
       showCommentFallback(e.message);
     });
-  });
+  }
 
-  /** 接口不给评论时的兜底：直接在 App 内打开这条动态，登录态沿用 */
+  /** 拉不到时给原因和重试，不把用户往外推 */
   function showCommentFallback(reason) {
     box2.innerHTML = "";
-    var tip = el("div", "comment-empty");
-    tip.appendChild(document.createTextNode(
-      reason ? "评论接口没返回内容（" + reason + "）。" : "评论接口没返回内容。"));
-    var a = el("a", null, "在原动态里看评论 ↗");
-    a.href = "javascript:void(0)";
-    a.addEventListener("click", function () { openPost(p.url); });
-    tip.appendChild(a);
+    var tip = el("div", "comment-empty",
+      reason ? "没拉到评论：" + reason : "没拉到评论");
+    var retry = el("a", null, "重试");
+    retry.href = "javascript:void(0)";
+    retry.addEventListener("click", function (e) {
+      e.preventDefault();
+      box2.innerHTML = "";
+      loadComments();
+    });
+    tip.appendChild(document.createTextNode(" "));
+    tip.appendChild(retry);
     box2.appendChild(tip);
     box2.classList.add("open");
     cmtOpen = true;
