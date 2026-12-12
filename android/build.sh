@@ -15,9 +15,18 @@ set -e
 
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
 
-BT="$(ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
-BT="${BT%/}"
-PLATFORM="$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
+# 固定用 34 的 build-tools 和 platform。
+# CI 镜像里通常还装着更新的 SDK（36/37），取 latest 会把 compileSdk 抬到
+# 设备不认识的版本，个别国产 ROM 的安装器会直接报「安装包已损坏」。
+BT="$SDK/build-tools/34.0.0"
+if [ ! -d "$BT" ]; then
+  BT="$(ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
+  BT="${BT%/}"
+fi
+PLATFORM="$SDK/platforms/android-34/android.jar"
+if [ ! -f "$PLATFORM" ]; then
+  PLATFORM="$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
+fi
 
 if [ -z "$BT" ] || [ ! -d "$BT" ]; then
   echo "找不到 build-tools，请先安装：sdkmanager \"build-tools;34.0.0\" \"platforms;android-34\""
@@ -159,9 +168,21 @@ if [ ! -f keystore.jks ]; then
   fi
 fi
 
-# apksigner 自己会做对齐（zipalign 在 ARM 上同样是 x86 二进制，跳过它）
+# 先对齐再签名。apksigner 只负责签名，不会做 zipalign；
+# 对齐后的包在部分国产 ROM 的安装器上兼容性更好。
+if [ -x "$BT/zipalign" ] && "$BT/zipalign" -f -p 4 $OUT/unsigned.apk $OUT/aligned.apk > /dev/null 2>&1; then
+  mv $OUT/aligned.apk $OUT/unsigned.apk
+else
+  echo "      zipalign 不可用，跳过对齐"
+fi
+
+# 旧版 APK 的 v1 是 SHA1，新版 apksigner 默认用 SHA256，
+# 个别 MIUI 安装器校验不了，会报「安装包已损坏」。
+# --min-sdk-version 17 只影响签名摘要的选择，让 v1 回到 SHA1；
+# APK 清单里的 minSdkVersion 仍然是 24，不受影响。
 "$BT/apksigner" sign \
   --ks keystore.jks --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+  --min-sdk-version 17 \
   --v1-signing-enabled true --v2-signing-enabled true \
   --out $NAME.apk $OUT/unsigned.apk
 
