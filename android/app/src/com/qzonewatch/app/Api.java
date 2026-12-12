@@ -197,7 +197,7 @@ public class Api {
             try {
                 String url = base
                         + "?uin=" + URLEncoder.encode(qq, "UTF-8")
-                        + "&ftype=0&sort=0&pos=0&num=30&replynum=20"
+                        + "&ftype=0&sort=0&pos=0&num=30&replynum=50"
                         + "&g_tk=" + gtk
                         + "&callback=_preloadCallback&code_version=1&format=jsonp&need_private_comment=1";
                 String body = get(url, cookie, "https://user.qzone.qq.com/" + qq, insecure);
