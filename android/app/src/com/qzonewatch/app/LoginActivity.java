@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -25,6 +26,7 @@ public class LoginActivity extends Activity {
 
     private WebView web;
     private String qq;
+    private String startUrl;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -50,13 +52,34 @@ public class LoginActivity extends Activity {
         t1.setTextColor(0xFFE6E9EE);
         t1.setTextSize(14);
         TextView t2 = new TextView(this);
-        t2.setText("用能看到这个空间的小号登录，登录后点右边「已完成」");
+        t2.setText("给账号池加新号：直接登录另一个 QQ，登录后点「已完成」");
         t2.setTextColor(0xFF767E8A);
         t2.setTextSize(11);
         texts.addView(t1);
         texts.addView(t2);
         bar.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 换号：清掉当前 WebView 登录态，重新登另一个 QQ
+        TextView switchBtn = new TextView(this);
+        switchBtn.setText("换号");
+        switchBtn.setTextSize(13);
+        switchBtn.setTextColor(0xFFA5ADB9);
+        switchBtn.setGravity(Gravity.CENTER);
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setColor(0xFF1A1E23);
+        sbg.setCornerRadius(dp(7));
+        switchBtn.setBackground(sbg);
+        switchBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+        switchBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                startFresh();
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.rightMargin = dp(8);
+        bar.addView(switchBtn, slp);
 
         TextView done = new TextView(this);
         done.setText("已完成");
@@ -97,8 +120,36 @@ public class LoginActivity extends Activity {
         root.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        startUrl = "https://user.qzone.qq.com/" + qq;
         setContentView(root);
-        web.loadUrl("https://user.qzone.qq.com/" + qq);
+        startFresh();
+    }
+
+    /**
+     * 进入登录页前先清空 WebView 的 Cookie。
+     *
+     * 否则点「+ 登录新账号」时，WebView 还是上一个号的登录态，
+     * finishLogin 取到的也是旧号，账号池永远只有第一个账号。
+     */
+    private void startFresh() {
+        final CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(web, true);
+        try {
+            cm.removeAllCookies(new ValueCallback<Boolean>() {
+                public void onReceiveValue(Boolean value) {
+                    cm.flush();
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            web.loadUrl(startUrl);
+                        }
+                    });
+                }
+            });
+        } catch (Exception e) {
+            cm.flush();
+            web.loadUrl(startUrl);
+        }
     }
 
     private void finishLogin() {
