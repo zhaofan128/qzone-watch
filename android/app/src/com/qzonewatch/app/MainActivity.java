@@ -78,6 +78,8 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(0xFF0A0B0D);
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+        web.setHorizontalScrollBarEnabled(false);
+        web.setVerticalScrollBarEnabled(false);
 
         WebSettings st = web.getSettings();
         st.setJavaScriptEnabled(true);
@@ -88,8 +90,16 @@ public class MainActivity extends Activity {
         st.setUseWideViewPort(true);
         st.setSupportZoom(false);
         st.setBuiltInZoomControls(false);
+        st.setDisplayZoomControls(false);
         st.setTextZoom(100);
-        st.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // 必须用默认缓存：LOAD_NO_CACHE 会让头像、缩略图每次重绘都重新下载，
+        // 滚动时刚进入视口的图片全是空白，线程和网络一起拖慢渲染。
+        st.setCacheMode(WebSettings.LOAD_DEFAULT);
+        st.setLoadsImagesAutomatically(true);
+        st.setBlockNetworkImage(false);
+        st.setMediaPlaybackRequiresUserGesture(true);
+        // 离屏预栅格化：滚动时下一屏提前光栅化，显著减少首帧掉帧（API 23+）
+        st.setOffscreenPreRaster(true);
         st.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         web.addJavascriptInterface(new Bridge(), "Native");

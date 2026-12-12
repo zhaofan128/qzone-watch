@@ -55,7 +55,7 @@
 
 ## Android 版
 
-**安装包**：[下载最新版 Releases](https://github.com/zhaofan128/qzone-watch/releases/latest)（当前 v2.0，73 KB，Android 7.0+），仓库里的 [`android/QzoneWatch.apk`](android/QzoneWatch.apk) 为同版本副本，也可从 Actions 的 Artifacts 下载构建产物。
+**安装包**：[下载最新版 Releases](https://github.com/zhaofan128/qzone-watch/releases/latest)（当前 v2.1，约 77 KB，Android 7.0+），仓库里的 [`android/QzoneWatch.apk`](android/QzoneWatch.apk) 为同版本副本，也可从 Actions 的 Artifacts 下载构建产物。
 
 想自己编译：
 

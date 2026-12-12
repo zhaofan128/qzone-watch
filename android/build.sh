@@ -81,6 +81,8 @@ else
     -S $APP/res \
     -A $APP/assets \
     -I "$PLATFORM" \
+    --min-sdk-version 24 \
+    --target-sdk-version 34 \
     -F $OUT/base.apk
 fi
 

@@ -28,6 +28,46 @@ function el(tag, cls, text) {
   return n;
 }
 
+/* 图片懒加载：列表可能有 200 条动态、上百张缩略图，
+   只给即将进入视口的图设置 src，避免一次性解码拖慢滚动。 */
+var lazyObserver = null;
+
+function lazyImg(img, src) {
+  img.loading = "lazy";
+  img.decoding = "async";
+  if (!src) return;
+  if (!("IntersectionObserver" in window)) {
+    img.src = src;
+    return;
+  }
+  if (!lazyObserver) {
+    lazyObserver = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry.isIntersecting) continue;
+        var node = entry.target;
+        lazyObserver.unobserve(node);
+        if (node.__lazySrc) {
+          node.src = node.__lazySrc;
+          node.__lazySrc = "";
+        }
+      }
+    }, { rootMargin: "600px 0px" });
+  }
+  img.__lazySrc = src;
+  lazyObserver.observe(img);
+}
+
+/** 卡片被移除/重建时解除图片观察，避免观察器一直持有已脱离文档的节点 */
+function disposeCard(card) {
+  if (!lazyObserver || !card || !card.querySelectorAll) return;
+  var imgs = card.querySelectorAll("img");
+  for (var i = 0; i < imgs.length; i++) {
+    lazyObserver.unobserve(imgs[i]);
+    imgs[i].__lazySrc = "";
+  }
+}
+
 function pad(n) {
   var s = String(n);
   return s.length < 2 ? "0" + s : s;
@@ -114,26 +154,34 @@ function applyStatus(data) {
   var cfg = state.config;
   var chip = $("stateChip");
   var txt = $("stateText");
-  chip.className = "state";
-
+  var chipMode = "";
+  var chipText;
   if (!state.accounts.length) {
-    chip.classList.add("warn");
-    txt.textContent = "未添加账号";
+    chipMode = "warn";
+    chipText = "未添加账号";
   } else if (cfg.paused) {
-    txt.textContent = "已暂停";
+    chipText = "已暂停";
   } else if (state.meta.last_check_ok === false) {
-    chip.classList.add("err");
-    txt.textContent = "检查失败";
+    chipMode = "err";
+    chipText = "检查失败";
   } else {
-    chip.classList.add("live");
-    txt.textContent = "监控中";
+    chipMode = "live";
+    chipText = "监控中";
   }
+  // 每 15 秒轮询一次，状态没变就别反复写 DOM
+  var chipCls = "state" + (chipMode ? " " + chipMode : "");
+  if (chip.className !== chipCls) chip.className = chipCls;
+  if (txt.textContent !== chipText) txt.textContent = chipText;
 
-  $("demoNotice").style.display = data.demo ? "flex" : "none";
+  var demoDisplay = data.demo ? "flex" : "none";
+  if ($("demoNotice").style.display !== demoDisplay) {
+    $("demoNotice").style.display = demoDisplay;
+  }
 
   var bar = $("errBar");
   if (state.accounts.length && state.meta.last_error && state.meta.last_check_ok === false) {
-    bar.textContent = "上次检查：" + state.meta.last_error;
+    var errText = "上次检查：" + state.meta.last_error;
+    if (bar.textContent !== errText) bar.textContent = errText;
     bar.classList.add("show");
   } else {
     bar.classList.remove("show");
@@ -148,20 +196,37 @@ function applyStatus(data) {
   $("notifyToggle").checked = cfg.notify_browser !== false;
   $("pauseToggle").checked = !!cfg.paused;
   if (document.activeElement !== $("webhookInput")) {
-    $("webhookInput").value = cfg.webhook_url || "";
+    var wh = cfg.webhook_url || "";
+    if ($("webhookInput").value !== wh) $("webhookInput").value = wh;
   }
   var pc = $("pushChip");
-  pc.textContent = cfg.webhook_set ? "已配置" : "未配置";
-  pc.className = "chip" + (cfg.webhook_set ? " on" : " warn");
+  var pcText = cfg.webhook_set ? "已配置" : "未配置";
+  var pcCls = "chip" + (cfg.webhook_set ? " on" : " warn");
+  if (pc.textContent !== pcText) pc.textContent = pcText;
+  if (pc.className !== pcCls) pc.className = pcCls;
 
   renderLogs(state.logs);
   paintNextCheck();
 }
 
 /* ---------------- 账号列表 ---------------- */
+var lastAccountsSig = "\u0000";
+
 function renderAccounts(list) {
   var box = $("accountList");
   $("accountChip").textContent = list.length + " 个";
+
+  // 每 15 秒轮询一次，内容没变就别重建 DOM，避免滚动时强制布局
+  var parts = [];
+  for (var i = 0; i < list.length; i++) {
+    var a0 = list[i];
+    parts.push([a0.id, a0.label, a0.uin, a0.enabled === false ? 0 : 1,
+      a0.last_ok, a0.last_used_at, a0.last_error].join(":"));
+  }
+  var sig = parts.join("|");
+  if (sig === lastAccountsSig) return;
+  lastAccountsSig = sig;
+
   box.innerHTML = "";
 
   if (!list.length) {
@@ -243,9 +308,27 @@ function renderAccounts(list) {
 }
 
 /* ---------------- 监控对象列表 ---------------- */
+var lastTargetsSig = "\u0000";
+
 function renderTargets(list) {
   var box = $("targetList");
   $("targetChip").textContent = list.length + " 个";
+
+  // 建签名：对象信息、绑定账号名都没变就不重建，连头像请求也不会重发
+  var parts = [];
+  for (var i = 0; i < list.length; i++) {
+    var t0 = list[i];
+    parts.push([t0.qq, t0.nickname, t0.count_new, t0.count_all, t0.account_id,
+      t0.last_ok === false ? 0 : 1, t0.last_check, t0.note, t0.last_error].join(":"));
+  }
+  for (var j = 0; j < state.accounts.length; j++) {
+    var a0 = state.accounts[j];
+    parts.push("acc" + a0.id + ":" + (a0.label || "") + ":" + (a0.uin || ""));
+  }
+  var sig = parts.join("|");
+  if (sig === lastTargetsSig) return;
+  lastTargetsSig = sig;
+
   box.innerHTML = "";
 
   if (!list.length) {
@@ -336,7 +419,21 @@ function renderTargets(list) {
   });
 }
 
+var lastSelectsSig = "\u0000";
+
 function renderAccountSelects(list) {
+  var parts = [];
+  var i;
+  for (i = 0; i < list.length; i++) {
+    parts.push("a" + list[i].id + ":" + (list[i].label || "") + ":" + (list[i].uin || ""));
+  }
+  for (i = 0; i < state.targets.length; i++) {
+    parts.push("t" + state.targets[i].qq + ":" + (state.targets[i].nickname || ""));
+  }
+  var sig = parts.join("|");
+  if (sig === lastSelectsSig) return;
+  lastSelectsSig = sig;
+
   var sel = $("targetAccount");
   var keep = sel.value;
   sel.innerHTML = "";
@@ -404,8 +501,19 @@ function showProbe(target, res) {
 }
 
 /* ---------------- 日志 ---------------- */
+var lastLogsSig = "\u0000";
+
 function renderLogs(logs) {
   var ul = $("logs");
+  var parts = [];
+  for (var i = 0; i < (logs || []).length; i++) {
+    var l0 = logs[i];
+    parts.push([l0.at, l0.message, l0.count, l0.ok].join(":"));
+  }
+  var sig = parts.join("|");
+  if (sig === lastLogsSig) return;
+  lastLogsSig = sig;
+
   ul.innerHTML = "";
   if (!logs || !logs.length) {
     var li = el("li");
@@ -435,6 +543,7 @@ function buildPost(p) {
 
   var top = el("div", "post-top");
   var av = el("img", "post-avatar");
+  av.decoding = "async";
   av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + ownerQq;
   av.onerror = function () { av.remove(); };
   top.appendChild(av);
@@ -453,8 +562,7 @@ function buildPost(p) {
     p.images.forEach(function (im) {
       var box = el("div", "pic");
       var img = document.createElement("img");
-      img.src = im.thumb || im.url;
-      img.loading = "lazy";
+      lazyImg(img, im.thumb || im.url);
       img.onerror = function () { box.remove(); };
       box.appendChild(img);
       if (im.is_video) {
@@ -618,26 +726,103 @@ function buildPost(p) {
   return card;
 }
 
+/* 增量渲染：按 id 复用卡片，只插拔真正变化的节点。
+   以前每次刷新都清空重建，图片全部重新解码，滚动时必然掉帧。 */
+var cardCache = {};
+var renderedEmpty = false;
+
+function postKey(p) {
+  return (p.target_qq || "") + "|" + p.id;
+}
+
+function postSig(p) {
+  var comments = p.comments || [];
+  var images = p.images || [];
+  var repost = p.repost && p.repost.text ? (p.repost.name || "") + "\u0002" + p.repost.text : "";
+  return [
+    p.id, p.is_new ? 1 : 0, p.comment_count || 0, comments.length,
+    p.text || "", images.length, p.target_nickname || "", p.target_note || "",
+    p.created_at || "", p.like_count || 0, p.forward_count || 0, p.url || "", repost
+  ].join("\u0001");
+}
+
 function renderPosts(posts) {
   state.posts = posts || [];
   var list = $("postList");
-  list.innerHTML = "";
 
   $("footStat").textContent = state.posts.length ? "已存 " + state.posts.length + " 条" : "";
   paintNextCheck();
 
   if (!state.posts.length) {
-    var box = el("div", "empty");
-    var icon = el("div", "icon");
-    icon.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h8M8 16h5"/></svg>';
-    box.appendChild(icon);
-    box.appendChild(el("h3", null, "还没有内容"));
-    box.appendChild(el("p", null, "点右上角「立即检查」读一次。第一次会把已有的说说读进来做基线，之后新增的才会提醒你。"));
-    list.appendChild(box);
+    for (var dk in cardCache) disposeCard(cardCache[dk]);
+    cardCache = {};
+    if (!renderedEmpty) {
+      list.innerHTML = "";
+      var box = el("div", "empty");
+      var icon = el("div", "icon");
+      icon.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h8M8 16h5"/></svg>';
+      box.appendChild(icon);
+      box.appendChild(el("h3", null, "还没有内容"));
+      box.appendChild(el("p", null, "点右上角「立即检查」读一次。第一次会把已有的说说读进来做基线，之后新增的才会提醒你。"));
+      list.appendChild(box);
+      renderedEmpty = true;
+    }
     return;
   }
 
-  state.posts.forEach(function (p) { list.appendChild(buildPost(p)); });
+  if (renderedEmpty) {
+    list.innerHTML = "";
+    renderedEmpty = false;
+  }
+
+  var desired = [];
+  var keep = {};
+  var stale = [];
+  var i, p, key, sig, card, oldCard;
+
+  for (i = 0; i < state.posts.length; i++) {
+    p = state.posts[i];
+    key = postKey(p);
+    sig = postSig(p);
+    oldCard = cardCache[key];
+    if (!oldCard || oldCard.__sig !== sig) {
+      card = buildPost(p);
+      card.__key = key;
+      card.__sig = sig;
+      if (oldCard && oldCard.parentNode) stale.push(oldCard);
+      cardCache[key] = card;
+    } else {
+      card = oldCard;
+    }
+    desired.push(card);
+    keep[key] = 1;
+  }
+
+  for (i = 0; i < stale.length; i++) {
+    disposeCard(stale[i]);
+    if (stale[i].parentNode) stale[i].parentNode.removeChild(stale[i]);
+  }
+  for (key in cardCache) {
+    if (keep[key]) continue;
+    disposeCard(cardCache[key]);
+    if (cardCache[key].parentNode) cardCache[key].parentNode.removeChild(cardCache[key]);
+    delete cardCache[key];
+  }
+
+  var cur = list.firstElementChild;
+  for (i = 0; i < desired.length; i++) {
+    card = desired[i];
+    if (card === cur) {
+      cur = cur.nextElementSibling;
+      continue;
+    }
+    list.insertBefore(card, cur || null);
+  }
+  while (cur) {
+    var next = cur.nextElementSibling;
+    list.removeChild(cur);
+    cur = next;
+  }
 }
 
 function paintNextCheck() {
@@ -656,10 +841,14 @@ function paintNextCheck() {
   if (!posts.length) head = "还没有抓到动态";
   else head = "共 " + posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读");
   if (targets) head += " · " + targets + " 个对象";
-  sub.textContent = head + " · " + fmtLeft(left);
+  var text = head + " · " + fmtLeft(left);
+  if (sub.textContent !== text) sub.textContent = text;
 }
 
-setInterval(paintNextCheck, 1000);
+setInterval(function () {
+  if (document.hidden) return;
+  paintNextCheck();
+}, 1000);
 
 function openLightbox(src) {
   $("lightboxImg").src = src;
@@ -667,7 +856,8 @@ function openLightbox(src) {
 }
 
 /* ---------------- 动作 ---------------- */
-var lastPostsSig = "";
+var lastPostsRev = null;
+var lastPostsRevFilter = null;
 
 function refresh(silent, force) {
   return api("/api/status").then(function (st) {
@@ -679,18 +869,21 @@ function refresh(silent, force) {
 }
 
 function loadPosts(force) {
-  var q = state.filter ? "?qq=" + encodeURIComponent(state.filter) : "";
+  var qq = state.filter || "";
+  var params = [];
+  if (qq) params.push("qq=" + encodeURIComponent(qq));
+  // 数据版本没变时服务端只回 {changed:false}，不再传整包动态
+  if (!force && lastPostsRev !== null && lastPostsRevFilter === qq) {
+    params.push("rev=" + encodeURIComponent(lastPostsRev));
+  }
+  var q = params.length ? "?" + params.join("&") : "";
   return api("/api/posts" + q).then(function (ps) {
-    var list = ps.posts || [];
-    var parts = [];
-    for (var i = 0; i < list.length; i++) {
-      parts.push(list[i].id + ":" + (list[i].is_new ? 1 : 0) + ":" + (list[i].comment_count || 0));
+    if (ps && ps.rev != null) {
+      lastPostsRev = ps.rev;
+      lastPostsRevFilter = qq;
     }
-    var sig = (state.filter || "") + "|" + parts.join("|");
-    if (force || sig !== lastPostsSig) {
-      lastPostsSig = sig;
-      renderPosts(list);
-    }
+    if (ps && ps.changed === false) return;
+    renderPosts((ps && ps.posts) || []);
   });
 }
 
@@ -828,7 +1021,8 @@ function bind() {
 
   $("filterTarget").addEventListener("change", function (e) {
     state.filter = e.target.value;
-    lastPostsSig = "";
+    lastPostsRev = null;
+    lastPostsRevFilter = null;
     loadPosts(true);
   });
 
@@ -867,7 +1061,9 @@ function bind() {
 function boot() {
   bind();
   refresh(true, true);
-  setInterval(function () { refresh(true); }, 15000);
+  setInterval(function () {
+    if (!document.hidden) refresh(true);
+  }, 15000);
 }
 
 boot();

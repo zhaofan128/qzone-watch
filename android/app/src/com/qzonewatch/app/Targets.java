@@ -51,6 +51,7 @@ public class Targets {
                     }
                     s.setPostsJson("[]");
                     s.put("targets", arr.toString());
+                    s.bumpDataRev();
                 } catch (Exception ignored) {
                 }
             }
@@ -73,6 +74,7 @@ public class Targets {
 
     public static void save(Store s, JSONArray arr) {
         s.put("targets", arr == null ? "[]" : arr.toString());
+        s.bumpDataRev();
     }
 
     public static JSONObject find(JSONArray arr, String qq) {
@@ -160,16 +162,7 @@ public class Targets {
 
     public static void setPosts(Store s, String qq, JSONArray arr) {
         s.put("posts_" + qq, arr == null ? "[]" : arr.toString());
-    }
-
-    public static int countNew(Store s, String qq) {
-        JSONArray arr = posts(s, qq);
-        int n = 0;
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject p = arr.optJSONObject(i);
-            if (p != null && p.optBoolean("is_new", false)) n++;
-        }
-        return n;
+        s.bumpDataRev();
     }
 
     /** 把拉到的全量评论写回缓存，下次打开直接就有。 */

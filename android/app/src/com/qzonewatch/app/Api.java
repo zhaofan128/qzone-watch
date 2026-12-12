@@ -791,7 +791,12 @@ public class Api {
                     if (u.length() == 0) continue;
                     JSONObject im = new JSONObject();
                     im.put("url", u);
-                    im.put("thumb", picUrl(o.optString("url1", u)));
+                    // 缩略图优先 url1（小图），没有再退到 url2；
+                    // 都拿不到才用大图，避免列表里直接解码原图。
+                    String thumb = o.optString("url1", "");
+                    if (thumb.length() == 0) thumb = o.optString("url2", "");
+                    if (thumb.length() == 0) thumb = u;
+                    im.put("thumb", picUrl(thumb));
                     im.put("is_video", o.optInt("is_video", 0) == 1);
                     images.put(im);
                 }

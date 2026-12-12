@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.qzonewatch.app"
-    android:versionCode="9"
-    android:versionName="2.0">
+    android:versionCode="10"
+    android:versionName="2.1">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -13,12 +13,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- targetSdk 必须显式写出来：用 aapt v1 打包时不会注入 uses-sdk，
+         targetSdkVersion 缺失会被当成 1，WebView 的硬件加速默认就关掉了，
+         界面会退回软件渲染，滑动非常卡。 -->
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+
     <application
         android:label="空间盯梢"
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:theme="@style/AppTheme"
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
         android:usesCleartextTraffic="false">
 
         <activity

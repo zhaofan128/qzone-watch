@@ -154,6 +154,47 @@ function el(tag, cls, text) {
   return n;
 }
 
+/* ---------------- 图片懒加载 ----------------
+   列表一次可能有 200 条动态、上百张缩略图。全部立刻解码会占满内存、
+   在滚动时抢主线程。这里只给即将进入视口（含提前 600px）的图片设置 src。 */
+var lazyObserver = null;
+
+function lazyImg(img, src) {
+  img.loading = "lazy";
+  img.decoding = "async";
+  if (!src) return;
+  if (!("IntersectionObserver" in window)) {
+    img.src = src;
+    return;
+  }
+  if (!lazyObserver) {
+    lazyObserver = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry.isIntersecting) continue;
+        var node = entry.target;
+        lazyObserver.unobserve(node);
+        if (node.__lazySrc) {
+          node.src = node.__lazySrc;
+          node.__lazySrc = "";
+        }
+      }
+    }, { rootMargin: "600px 0px" });
+  }
+  img.__lazySrc = src;
+  lazyObserver.observe(img);
+}
+
+/** 卡片被移除/重建时解除图片观察，避免 IntersectionObserver 一直持有已脱离文档的节点 */
+function disposeCard(card) {
+  if (!lazyObserver || !card || !card.querySelectorAll) return;
+  var imgs = card.querySelectorAll("img");
+  for (var i = 0; i < imgs.length; i++) {
+    lazyObserver.unobserve(imgs[i]);
+    imgs[i].__lazySrc = "";
+  }
+}
+
 /* ---------------- 状态渲染 ---------------- */
 function applyStatus(data) {
   state.config = data.config || {};
@@ -167,24 +208,34 @@ function applyStatus(data) {
   var cfg = state.config;
   var chip = $("stateChip");
   var txt = $("stateChipText");
-  chip.className = "state";
 
+  var chipMode = "";
+  var chipText;
+  var brandText;
   if (!state.accounts.length) {
-    chip.classList.add("warn");
-    txt.textContent = "未登录";
-    $("stateText").textContent = "未连接";
+    chipMode = "warn";
+    chipText = "未登录";
+    brandText = "未连接";
   } else if (cfg.paused) {
-    txt.textContent = "已暂停";
-    $("stateText").textContent = "已暂停";
+    chipText = "已暂停";
+    brandText = "已暂停";
   } else if (state.meta.last_check_ok === false) {
-    chip.classList.add("err");
-    txt.textContent = "检查失败";
-    $("stateText").textContent = "检查失败";
+    chipMode = "err";
+    chipText = "检查失败";
+    brandText = "检查失败";
   } else {
-    chip.classList.add("live");
-    txt.textContent = "监控中";
-    $("stateText").textContent = "监控中";
+    chipMode = "live";
+    chipText = "监控中";
+    brandText = "监控中";
   }
+
+  // 状态每 10 秒推一次。类名和文案没变就别碰 DOM，
+  // 写 className / textContent 都会让浏览器重新算样式。
+  var chipCls = "state" + (chipMode ? " " + chipMode : "");
+  if (chip.className !== chipCls) chip.className = chipCls;
+  if (txt.textContent !== chipText) txt.textContent = chipText;
+  var brand = $("stateText");
+  if (brand.textContent !== brandText) brand.textContent = brandText;
 
   // 没有账号 → 引导页
   var hasAcc = state.accounts.length > 0;
@@ -204,7 +255,11 @@ function applyStatus(data) {
   renderTargets(state.targets);
   renderAccountSelects(state.accounts);
 
-  if (document.activeElement !== $("interval")) $("interval").value = cfg.interval_minutes || 30;
+  var intervalEl = $("interval");
+  var intervalVal = String(cfg.interval_minutes || 30);
+  if (document.activeElement !== intervalEl && intervalEl.value !== intervalVal) {
+    intervalEl.value = intervalVal;
+  }
 
   $("notifyToggle").checked = cfg.notify_browser !== false;
   $("fallbackToggle").checked = cfg.auto_fallback !== false;
@@ -214,22 +269,40 @@ function applyStatus(data) {
   var warn = $("notifyWarn");
   if (warn) {
     var granted = cfg.notify_granted !== false;
-    warn.style.display = (cfg.notify_browser !== false && !granted && hasAcc) ? "flex" : "none";
+    var warnDisplay = (cfg.notify_browser !== false && !granted && hasAcc) ? "flex" : "none";
+    if (warn.style.display !== warnDisplay) warn.style.display = warnDisplay;
   }
 
-  $("notifyChip").textContent = cfg.notify_browser !== false ? "开" : "关";
-  $("notifyChip").className = "chip" + (cfg.notify_browser !== false ? " on" : "");
+  var nc = $("notifyChip");
+  var ncText = cfg.notify_browser !== false ? "开" : "关";
+  var ncCls = "chip" + (cfg.notify_browser !== false ? " on" : "");
+  if (nc.textContent !== ncText) nc.textContent = ncText;
+  if (nc.className !== ncCls) nc.className = ncCls;
 
   renderRuntime(data.runtime);
   renderLogs(state.logs);
 }
 
 /* ---------------- 账号列表 ---------------- */
+var lastAccountsSig = "\u0000";
+
 function renderAccounts(list) {
   var box = $("accountList");
   var chip = $("accountChip");
   if (chip) chip.textContent = list.length + " 个";
   if (!box) return;
+
+  // 原生每 10 秒推一次状态。内容没变就别重建 DOM，
+  // 否则滚动时每 10 秒都会来一次强制布局。
+  var parts = [];
+  for (var i = 0; i < list.length; i++) {
+    var a0 = list[i];
+    parts.push([a0.id, a0.label, a0.uin, a0.enabled === false ? 0 : 1,
+      a0.last_ok, a0.last_used_at, a0.last_error].join(":"));
+  }
+  var sig = parts.join("|");
+  if (sig === lastAccountsSig) return;
+  lastAccountsSig = sig;
 
   box.innerHTML = "";
 
@@ -304,7 +377,6 @@ function renderAccounts(list) {
       clearTimeout(timer);
       api("/api/accounts/remove", { id: a.id }).then(function () {
         toast("已移除账号");
-        lastPostsSig = "";
         return refresh(true, true);
       }).catch(function (err) { toast(err.message, "bad"); });
     });
@@ -330,6 +402,10 @@ function renderTargets(list) {
     var t0 = list[i];
     parts.push([t0.qq, t0.nickname, t0.count_new, t0.count_all, t0.account_id,
       t0.last_check_ok === false ? 0 : 1, t0.last_check].join(":"));
+  }
+  for (var j = 0; j < state.accounts.length; j++) {
+    var a0 = state.accounts[j];
+    parts.push("acc" + a0.id + ":" + (a0.label || "") + ":" + (a0.uin || ""));
   }
   var sig = parts.join("|");
   if (sig === lastTargetsSig) return;
@@ -414,7 +490,6 @@ function renderTargets(list) {
       clearTimeout(timer);
       api("/api/targets/remove", { qq: t.qq }).then(function () {
         toast("已移除 " + t.qq);
-        lastPostsSig = "";
         lastTargetsSig = "\u0000";
         return refresh(true, true);
       }).catch(function (err) { toast(err.message, "bad"); });
@@ -426,7 +501,23 @@ function renderTargets(list) {
   });
 }
 
+var lastSelectsSig = "\u0000";
+
 function renderAccountSelects(list) {
+  // 下拉项没变就不重建：<select> 重建会丢失当前焦点，
+  // 而且在滚动过程中重排一次，手感会明显发顿。
+  var parts = [];
+  var i;
+  for (i = 0; i < list.length; i++) {
+    parts.push("a" + list[i].id + ":" + (list[i].label || "") + ":" + (list[i].uin || ""));
+  }
+  for (i = 0; i < state.targets.length; i++) {
+    parts.push("t" + state.targets[i].qq + ":" + (state.targets[i].nickname || ""));
+  }
+  var sig = parts.join("|");
+  if (sig === lastSelectsSig) return;
+  lastSelectsSig = sig;
+
   var sel = $("targetAccount");
   if (sel) {
     var keep = sel.value;
@@ -511,13 +602,14 @@ function paintRuntime() {
 
   var bw = $("batteryWarn");
   if (bw) {
-    bw.style.display = (needsBg && rt.battery_ok === false) ? "flex" : "none";
+    var warnDisplay = (needsBg && rt.battery_ok === false) ? "flex" : "none";
+    if (bw.style.display !== warnDisplay) bw.style.display = warnDisplay;
   }
 
   var line = $("runLine");
   if (!line) return;
   if (!needsBg) {
-    line.innerHTML = "";
+    if (line.firstChild) line.innerHTML = "";
     line.classList.remove("show", "bad");
     return;
   }
@@ -573,14 +665,42 @@ function paintNextCheck() {
   if (!posts.length) head = "还没有抓到动态";
   else head = "共 " + posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读");
   if (targets > 1) head += " · " + targets + " 个对象";
-  sub.textContent = head + " · " + fmtLeft(left);
+  var text = head + " · " + fmtLeft(left);
+  // 每秒都会走一次；文字没变就别碰 DOM
+  if (sub.textContent !== text) sub.textContent = text;
 }
 
-setInterval(paintRuntime, 1000);
+/* 计时器在页面不可见时停掉，回来再启动：后台每秒改 DOM 没有意义，
+   而且 WebView 冻结/解冻时容易和滚动恢复撞在一起。 */
+var uiTick = null;
+
+function startUiTick() {
+  if (uiTick) return;
+  uiTick = setInterval(paintRuntime, 1000);
+}
+
+function stopUiTick() {
+  if (!uiTick) return;
+  clearInterval(uiTick);
+  uiTick = null;
+}
+
+startUiTick();
 
 /* ---------------- 日志 ---------------- */
+var lastLogsSig = "\u0000";
+
 function renderLogs(logs) {
   var ul = $("logs");
+  var parts = [];
+  for (var i = 0; i < (logs || []).length; i++) {
+    var l0 = logs[i];
+    parts.push([l0.at, l0.message, l0.count, l0.ok].join(":"));
+  }
+  var sig = parts.join("|");
+  if (sig === lastLogsSig) return;
+  lastLogsSig = sig;
+
   ul.innerHTML = "";
   if (!logs || !logs.length) {
     var li = el("li");
@@ -611,6 +731,7 @@ function buildPost(p) {
   var top = el("div", "post-top");
   var av = document.createElement("img");
   av.className = "post-avatar";
+  av.decoding = "async";
   av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + ownerQq;
   av.onerror = function () { av.remove(); };
   top.appendChild(av);
@@ -629,8 +750,7 @@ function buildPost(p) {
     p.images.forEach(function (im) {
       var box = el("div", "pic");
       var img = document.createElement("img");
-      img.src = im.thumb || im.url;
-      img.loading = "lazy";
+      lazyImg(img, im.thumb || im.url);
       img.onerror = function () { box.remove(); };
       box.appendChild(img);
       if (im.is_video) {
@@ -790,26 +910,108 @@ function buildPost(p) {
   return card;
 }
 
+/* ---------------- 动态列表：增量渲染 ----------------
+   以前每次刷新都 innerHTML = "" 再重建最多 200 张卡片：
+   所有图片重新创建、重新解码，滚动位置也会被强制重排。
+   现在按 id 缓存卡片，内容没变就复用；只插拔真正变化的节点。 */
+var cardCache = {};
+var renderedEmpty = false;
+
+function postKey(p) {
+  return (p.target_qq || "") + "|" + p.id;
+}
+
+function postSig(p) {
+  var comments = p.comments || [];
+  var images = p.images || [];
+  var repost = p.repost && p.repost.text ? (p.repost.name || "") + "\u0002" + p.repost.text : "";
+  return [
+    p.id, p.is_new ? 1 : 0, p.comment_count || 0, comments.length,
+    p.text || "", images.length, p.target_nickname || "", p.target_note || "",
+    p.created_at || "", p.like_count || 0, p.forward_count || 0, p.url || "", repost
+  ].join("\u0001");
+}
+
 function renderPosts(posts) {
   state.posts = posts || [];
   var list = $("postList");
-  list.innerHTML = "";
 
   $("footStat").textContent = state.posts.length ? "已存 " + state.posts.length + " 条" : "";
   paintNextCheck();
 
   if (!state.posts.length) {
-    var box = el("div", "empty");
-    var icon = el("div", "icon");
-    icon.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h8M8 16h5"/></svg>';
-    box.appendChild(icon);
-    box.appendChild(el("h3", null, "还没有内容"));
-    box.appendChild(el("p", null, "点上面的「检查」读一次。第一次会把已有的说说读进来做基线，之后新增的才会提醒你。"));
-    list.appendChild(box);
+    for (var dk in cardCache) disposeCard(cardCache[dk]);
+    cardCache = {};
+    if (!renderedEmpty) {
+      list.innerHTML = "";
+      var box = el("div", "empty");
+      var icon = el("div", "icon");
+      icon.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h8M8 16h5"/></svg>';
+      box.appendChild(icon);
+      box.appendChild(el("h3", null, "还没有内容"));
+      box.appendChild(el("p", null, "点上面的「检查」读一次。第一次会把已有的说说读进来做基线，之后新增的才会提醒你。"));
+      list.appendChild(box);
+      renderedEmpty = true;
+    }
     return;
   }
 
-  state.posts.forEach(function (p) { list.appendChild(buildPost(p)); });
+  if (renderedEmpty) {
+    list.innerHTML = "";
+    renderedEmpty = false;
+  }
+
+  // 1) 按目标顺序取卡片：能复用就复用，只有内容变了才重建
+  var desired = [];
+  var keep = {};
+  var stale = [];
+  var i, p, key, sig, card, oldCard;
+
+  for (i = 0; i < state.posts.length; i++) {
+    p = state.posts[i];
+    key = postKey(p);
+    sig = postSig(p);
+    oldCard = cardCache[key];
+    if (!oldCard || oldCard.__sig !== sig) {
+      card = buildPost(p);
+      card.__key = key;
+      card.__sig = sig;
+      if (oldCard && oldCard.parentNode) stale.push(oldCard);
+      cardCache[key] = card;
+    } else {
+      card = oldCard;
+    }
+    desired.push(card);
+    keep[key] = 1;
+  }
+
+  // 2) 被替换的旧卡片和已经消失的卡片一起摘掉
+  for (i = 0; i < stale.length; i++) {
+    disposeCard(stale[i]);
+    if (stale[i].parentNode) stale[i].parentNode.removeChild(stale[i]);
+  }
+  for (key in cardCache) {
+    if (keep[key]) continue;
+    disposeCard(cardCache[key]);
+    if (cardCache[key].parentNode) cardCache[key].parentNode.removeChild(cardCache[key]);
+    delete cardCache[key];
+  }
+
+  // 3) 只移动顺序不对的节点，多数刷新（新动态插到顶部）几乎零移动
+  var cur = list.firstElementChild;
+  for (i = 0; i < desired.length; i++) {
+    card = desired[i];
+    if (card === cur) {
+      cur = cur.nextElementSibling;
+      continue;
+    }
+    list.insertBefore(card, cur || null);
+  }
+  while (cur) {
+    var next = cur.nextElementSibling;
+    list.removeChild(cur);
+    cur = next;
+  }
 }
 
 function openLightbox(src) {
@@ -828,7 +1030,8 @@ function openPost(url) {
 }
 
 /* ---------------- 动作 ---------------- */
-var lastPostsSig = "";
+var lastPostsRev = null;
+var lastPostsRevFilter = null;
 
 function refresh(silent, force) {
   return api("/api/status").then(function (st) {
@@ -840,18 +1043,20 @@ function refresh(silent, force) {
 }
 
 function loadPosts(force) {
-  return api("/api/posts", { qq: state.filter || "" }).then(function (ps) {
-    var list = ps.posts || [];
-    var parts = [];
-    for (var i = 0; i < list.length; i++) {
-      parts.push(list[i].id + ":" + (list[i].is_new ? 1 : 0) + ":" + (list[i].comment_count || 0));
+  var qq = state.filter || "";
+  var body = { qq: qq };
+  // 带着上次的数据版本号：服务端没变化时只回 {changed:false}，
+  // 不再把整包动态跨 bridge 传一遍。
+  if (!force && lastPostsRev !== null && lastPostsRevFilter === qq) {
+    body.rev = lastPostsRev;
+  }
+  return api("/api/posts", body).then(function (ps) {
+    if (ps && ps.rev != null) {
+      lastPostsRev = ps.rev;
+      lastPostsRevFilter = qq;
     }
-    var sig = (state.filter || "") + "|" + parts.join("|");
-    // 内容没变就不重绘，避免自动轮询时列表闪烁、打断滚动
-    if (force || sig !== lastPostsSig) {
-      lastPostsSig = sig;
-      renderPosts(list);
-    }
+    if (ps && ps.changed === false) return;
+    renderPosts((ps && ps.posts) || []);
   });
 }
 
@@ -917,7 +1122,6 @@ function addTarget() {
   }).then(function () {
     input.value = "";
     $("targetNote").value = "";
-    lastPostsSig = "";
     lastTargetsSig = "\u0000";
     return refresh(true, true);
   }).then(function () {
@@ -982,7 +1186,8 @@ function bind() {
 
   $("filterTarget").addEventListener("change", function (e) {
     state.filter = e.target.value;
-    lastPostsSig = "";
+    lastPostsRev = null;
+    lastPostsRevFilter = null;
     loadPosts(true);
   });
 
@@ -1056,10 +1261,20 @@ function boot() {
   var st = syncState();
   if (st) applyStatus(st);
   var ps = syncPosts();
-  if (ps) renderPosts(ps.posts || []);
+  if (ps) {
+    // 记下首页数据的版本号，紧接着的 refresh 就只需要问「变没变」，
+    // 不必开机时把同一包动态解析两遍。
+    if (ps.rev != null) {
+      lastPostsRev = ps.rev;
+      lastPostsRevFilter = state.filter || "";
+    }
+    renderPosts(ps.posts || []);
+  }
 
-  refresh(true, true);
-  setInterval(poll, 20000);
+  refresh(true);
+  setInterval(function () {
+    if (!document.hidden) poll();
+  }, 20000);
 
   // 从后台切回来时，原生层会调这个，立刻联网检查而不是干等轮询
   window.__forceRefresh = function () { return refresh(true, true); };
@@ -1081,12 +1296,18 @@ function boot() {
 
   // 页面重新可见时补一次，覆盖「熄屏期间被系统冻结」的情况
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") poll();
+    if (document.hidden) {
+      stopUiTick();
+    } else {
+      startUiTick();
+      poll();
+    }
   });
 }
 
 /** 轮询：拉本地缓存；如果已经过了检查点还没查，就自己补一次 */
 function poll() {
+  if (document.hidden) return;
   if (!isAndroid) { refresh(true); return; }
   return refresh(true).then(function () {
     var cfg = state.config;

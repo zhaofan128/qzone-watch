@@ -11,10 +11,28 @@ import android.content.SharedPreferences;
  */
 public class Store {
     private static final String NAME = "qzone_watch";
+    private static final Object REV_LOCK = new Object();
     private final SharedPreferences sp;
 
     public Store(Context c) {
         sp = c.getApplicationContext().getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * 数据版本号。动态或监控对象一有写入就 +1。
+     *
+     * 前端每 20 秒轮询一次，带着上次的版本号来；版本没变就直接回一个几字节的
+     * 「没变化」，不用把几百 KB 的动态 JSON 重新序列化、传给 WebView、再解析一遍。
+     * 这是滑动时周期性卡顿的主要来源之一。
+     */
+    public long dataRev() {
+        return sp.getLong("data_rev", 0L);
+    }
+
+    public void bumpDataRev() {
+        synchronized (REV_LOCK) {
+            sp.edit().putLong("data_rev", sp.getLong("data_rev", 0L) + 1L).apply();
+        }
     }
 
     public String str(String k, String def) {

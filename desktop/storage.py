@@ -58,6 +58,7 @@ class Store:
         self.path = str(path)
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         self._lock = threading.RLock()
+        self._rev = 0
         self._data = self._load()
 
     # ------------------------------------------------------------------
@@ -199,6 +200,14 @@ class Store:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self._data, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.path)
+            # 任何一次落盘都推进版本号：前端轮询时带着它来，
+            # 没变化就不用把整包动态重新传一遍。
+            self._rev += 1
+
+    def posts_rev(self):
+        """数据版本号，只在进程内有效；页面刷新后自然重新取全量。"""
+        with self._lock:
+            return self._rev
 
     # ------------------------------------------------------------------
     # 全局配置

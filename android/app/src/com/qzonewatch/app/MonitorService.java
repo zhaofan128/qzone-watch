@@ -50,6 +50,8 @@ public class MonitorService extends Service {
     private ExecutorService pool;
     private volatile long lastBeat = 0;
     private volatile boolean checking = false;
+    /** 上一次写进通知栏的文案，没变就不重复 notify（每次都是一次跨进程调用） */
+    private String lastNoteText = "";
 
     public static void start(Context ctx) {
         try {
@@ -211,9 +213,13 @@ public class MonitorService extends Service {
                 long gap = interval / 60_000L;
                 text = "上次检查 " + (mins <= 0 ? "刚刚" : mins + " 分钟前") + " · 每 " + gap + " 分钟";
             }
+            // 这段 tick 跑在主线程（和界面共用 Looper）。文案没变就别再 notify，
+            // 否则每 20 秒一次跨进程调用，滚动时正好撞上就是一次掉帧。
+            if (text.equals(lastNoteText)) return;
             NotificationManager nm =
                     (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTI_ID, buildNotification(text));
+            lastNoteText = text;
         } catch (Throwable ignored) {
         }
     }

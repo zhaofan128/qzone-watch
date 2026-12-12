@@ -288,6 +288,9 @@ def public_config():
     out = dict(cfg)
     out["webhook_set"] = bool(cfg.get("webhook_url"))
     out["accounts"] = store.accounts(with_cookie=False)
+    # counts() 会扫一遍所有动态；以前在每个对象里各调两次，
+    # 对象一多，每 15 秒的状态轮询就要白扫几十遍。这里只算一次。
+    per_target = store.counts()["per_target"]
     out["targets"] = [
         {
             "qq": t["qq"],
@@ -301,8 +304,8 @@ def public_config():
             "last_error": t.get("last_error", ""),
             "strategy": t.get("strategy", ""),
             "probe": t.get("probe"),
-            "count_new": store.counts()["per_target"].get(t["qq"], {}).get("new", 0),
-            "count_all": store.counts()["per_target"].get(t["qq"], {}).get("all", 0),
+            "count_new": per_target.get(t["qq"], {}).get("new", 0),
+            "count_all": per_target.get(t["qq"], {}).get("all", 0),
         }
         for t in store.targets()
     ]
@@ -552,9 +555,13 @@ def api_posts():
     limit = request.args.get("limit", type=int) or 200
     qq = (request.args.get("qq") or "").strip()
 
+    rev = store.posts_rev()
+    if (request.args.get("rev") or "") == str(rev):
+        return jsonify({"ok": True, "rev": rev, "changed": False})
+
     if not has_usable_account():
         return jsonify({
-            "ok": True, "demo": True,
+            "ok": True, "rev": rev, "changed": True, "demo": True,
             "posts": qqzone.demo_posts(qq or "100000000"),
         })
 
@@ -567,9 +574,10 @@ def api_posts():
             p["target_qq"] = qq
             p["target_nickname"] = nick
             posts.append(p)
-        return jsonify({"ok": True, "demo": False, "posts": posts})
+        return jsonify({"ok": True, "rev": rev, "changed": True, "demo": False, "posts": posts})
 
-    return jsonify({"ok": True, "demo": False, "posts": store.all_posts(limit)})
+    return jsonify({"ok": True, "rev": rev, "changed": True, "demo": False,
+                    "posts": store.all_posts(limit)})
 
 
 @app.post("/api/comments")

@@ -206,6 +206,11 @@ public class Router {
             if (qq.length() == 0) continue;
 
             JSONArray posts = Targets.posts(s, qq);
+            int newCount = 0;
+            for (int j = 0; j < posts.length(); j++) {
+                JSONObject p = posts.optJSONObject(j);
+                if (p != null && p.optBoolean("is_new", false)) newCount++;
+            }
             JSONObject item = new JSONObject();
             item.put("qq", qq);
             item.put("nickname", t.optString("nickname", ""));
@@ -213,7 +218,8 @@ public class Router {
             item.put("note", t.optString("note", ""));
             item.put("enabled", t.optBoolean("enabled", true));
             item.put("count_all", posts.length());
-            item.put("count_new", Targets.countNew(s, qq));
+            // 未读数直接从刚解析好的数组里数，别再调 Targets.countNew 把整包 JSON 解析第二遍
+            item.put("count_new", newCount);
             item.put("last_check", t.optString("last_check", ""));
             int okv = t.optInt("last_ok", -1);
             item.put("last_check_ok", okv == -1 ? JSONObject.NULL : (okv == 1));
@@ -233,6 +239,19 @@ public class Router {
         JSONObject in = parse(body);
         String only = in.optString("qq", "").trim();
         JSONArray targets = Targets.load(s);
+
+        // 前端带着上次的版本号来：没变化就只回一个几十字节的响应。
+        // 不这么做的话，每 20 秒都要把最多 200 条动态序列化成 JSON、
+        // 跨 bridge 传进 WebView 再解析一次，滚动时正好撞上就是一次明显掉帧。
+        JSONObject o = new JSONObject();
+        long rev = s.dataRev();
+        if (in.optLong("rev", -1L) == rev) {
+            o.put("ok", true);
+            o.put("rev", rev);
+            o.put("changed", false);
+            return o;
+        }
+
         List<JSONObject> all = new ArrayList<JSONObject>();
 
         for (int i = 0; i < targets.length(); i++) {
@@ -266,10 +285,11 @@ public class Router {
         JSONArray out = new JSONArray();
         for (int i = 0; i < all.size() && i < 200; i++) out.put(all.get(i));
 
-        JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("demo", Accounts.countUsable(s) == 0);
         o.put("posts", out);
+        o.put("rev", rev);
+        o.put("changed", true);
         return o;
     }
 
