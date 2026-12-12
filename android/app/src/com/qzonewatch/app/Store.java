@@ -54,16 +54,23 @@ public class Store {
      *
      * v2 起真实数据在 Accounts 里，这个方法返回第一个可用账号的 Cookie，
      * 给 WebView（看评论原文）和登录页复用，保持向后兼容。
+     *
+     * 注意：这里必须直接读原始 JSON，绝不能走 Accounts.load()——
+     * 那会触发迁移逻辑，而迁移又要调本方法取旧 Cookie，无限递归直接爆栈
+     * （启动即闪退的根因就是它）。
      */
     public String cookie() {
         try {
-            org.json.JSONArray arr = Accounts.load(this);
-            for (int i = 0; i < arr.length(); i++) {
-                org.json.JSONObject a = arr.optJSONObject(i);
-                if (a == null) continue;
-                if (!a.optBoolean("enabled", true)) continue;
-                String ck = a.optString("cookie", "");
-                if (ck.length() > 0) return ck;
+            String raw = str(Accounts.KEY, "");
+            if (raw != null && raw.length() > 2) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject a = arr.optJSONObject(i);
+                    if (a == null) continue;
+                    if (!a.optBoolean("enabled", true)) continue;
+                    String ck = a.optString("cookie", "");
+                    if (ck.length() > 0) return ck;
+                }
             }
         } catch (Exception ignored) {
         }

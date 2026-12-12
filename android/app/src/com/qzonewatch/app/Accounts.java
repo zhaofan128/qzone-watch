@@ -22,6 +22,13 @@ public class Accounts {
     /** 账号上限，防止 SharedPreferences 被撑爆 */
     static final int MAX_ACCOUNTS = 12;
 
+    /**
+     * 迁移重入标记。
+     * migrateLegacy 读旧 Cookie 走 Store.cookie()，后者绝不能再回到 Accounts.load()——
+     * Store.cookie() 已改为直读原始 JSON；这里是第二道保险，防未来改动绕回去。
+     */
+    private static final ThreadLocal<Boolean> MIGRATING = new ThreadLocal<Boolean>();
+
     public static JSONArray load(Store s) {
         try {
             String raw = s.str(KEY, "");
@@ -31,7 +38,13 @@ public class Accounts {
             }
         } catch (Exception ignored) {
         }
-        return migrateLegacy(s);
+        if (Boolean.TRUE.equals(MIGRATING.get())) return new JSONArray();
+        MIGRATING.set(Boolean.TRUE);
+        try {
+            return migrateLegacy(s);
+        } finally {
+            MIGRATING.set(Boolean.FALSE);
+        }
     }
 
     /** 老版本只有一条全局 Cookie，升级时自动变成第一个账号，不丢登录态。 */
