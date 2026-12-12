@@ -102,10 +102,15 @@ class Store:
         for key in ("accounts", "targets", "logs"):
             if not isinstance(data.get(key), list):
                 data[key] = []
-        if not isinstance(data.get("posts"), dict):
-            data["posts"] = {}
+        # 注意：v1 的 posts 是 list，这里不能提前转 dict——
+        # _migrate 要靠它的原始类型判断有没有旧动态要搬。
+        # 类型规整放在迁移完成之后（见 _migrate 末尾）。
 
         self._migrate(data)
+
+        # 迁移完再规整：posts 必须是 {qq: [...]}
+        if not isinstance(data.get("posts"), dict):
+            data["posts"] = {}
         return data
 
     def _migrate(self, data):
