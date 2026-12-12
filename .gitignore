@@ -4,8 +4,13 @@ data/
 *.state.json
 state.json.broken
 
-# ---- Android 构建中间产物与签名密钥 ----
+# ---- Android 构建中间产物 ----
 android/build/
+
+# 签名密钥不进仓库。
+# CI 用 GitHub Secrets 里的 KEYSTORE_BASE64 还原（见 .github/workflows/android.yml），
+# 本地开发把 keystore.jks 放在 android/ 下即可，构建脚本会自动用它。
+# 关键：同一把密钥签出的包才能覆盖安装——密钥一变，升级就必须先卸载旧版。
 android/keystore.jks
 *.jks
 

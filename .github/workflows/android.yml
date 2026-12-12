@@ -25,10 +25,24 @@ jobs:
             "build-tools;34.0.0" "platforms;android-34" > /dev/null
 
       - name: Build
+        env:
+          # 固定签名：同一个 keystore，升级才能覆盖安装。
+          # 这四个 Secrets 没配也能构建，只是签名每次不同、无法覆盖安装旧版。
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x build.sh
           ./build.sh
+
+      - name: Show signature
+        run: |
+          cd android
+          echo "证书指纹（同一把密钥签出的包才能覆盖安装）："
+          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --print-certs \
+            QzoneWatch.apk | head -4
 
       - uses: actions/upload-artifact@v4
         with:

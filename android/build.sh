@@ -134,17 +134,32 @@ PYAPPEND
 fi
 
 echo "[5/5] 签名"
+# 签名密钥的来源，按优先级：
+#   1) CI 里从 Secrets 还原到 keystore.jks（KEYSTORE_BASE64）
+#   2) 仓库根的 keystore.jks（本地开发，已 gitignore，不会外泄）
+#   3) 都没有才现场生成一个——注意：这样签出来的包无法覆盖安装别人签的版本
+KS_PASS="${KEYSTORE_PASSWORD:-qzonewatch}"
+KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
+KEY_ALIAS="${KEY_ALIAS:-qzonewatch}"
+
 if [ ! -f keystore.jks ]; then
-  echo "      未找到 keystore.jks，生成一个自用调试密钥（勿用于正式发布）"
-  keytool -genkeypair -keystore keystore.jks -alias qzonewatch \
-    -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass qzonewatch -keypass qzonewatch \
-    -dname "CN=QzoneWatch, OU=Personal, O=Personal, L=Beijing, ST=Beijing, C=CN" > /dev/null 2>&1
+  if [ -n "$KEYSTORE_BASE64" ]; then
+    echo "      从 KEYSTORE_BASE64 还原签名密钥"
+    echo "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+  else
+    echo "      未找到 keystore.jks，生成一个自用调试密钥"
+    echo "      ⚠ 这样签出的包无法覆盖安装已有版本（签名不一致），"
+    echo "        升级前需要先卸载旧版。要固定签名请提交 keystore.jks 或配置 KEYSTORE_BASE64。"
+    keytool -genkeypair -keystore keystore.jks -alias "$KEY_ALIAS" \
+      -keyalg RSA -keysize 2048 -validity 10000 \
+      -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+      -dname "CN=QzoneWatch, OU=Personal, O=Personal, L=Beijing, ST=Beijing, C=CN" > /dev/null 2>&1
+  fi
 fi
 
 # apksigner 自己会做对齐（zipalign 在 ARM 上同样是 x86 二进制，跳过它）
 "$BT/apksigner" sign \
-  --ks keystore.jks --ks-pass pass:qzonewatch --key-pass pass:qzonewatch \
+  --ks keystore.jks --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
   --v1-signing-enabled true --v2-signing-enabled true \
   --out $NAME.apk $OUT/unsigned.apk
 
