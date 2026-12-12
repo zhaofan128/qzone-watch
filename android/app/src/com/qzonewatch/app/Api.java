@@ -45,7 +45,7 @@ public class Api {
     static final String BOARD_HOST =
             "https://user.qzone.qq.com/proxy/domain/m.qzone.qq.com/cgi-bin/new/get_msgb";
     static final String PROFILE_HOST =
-            "https://user.qzone.qq.com/proxy/domain/r.qzone.qq.com/cgi-bin/user/cgi_userinfo_get_all";
+            "https://user.qzone.qq.com/proxy/domain/base.qzone.qq.com/cgi-bin/user/cgi_userinfo_get_all";
 
     private static final Pattern AT_RE =
             Pattern.compile("@\\{uin:(\\d+),nick:([^,}]+)[^}]*\\}");
@@ -56,6 +56,21 @@ public class Api {
     static boolean isDenyCode(int code) {
         return code == -3000 || code == -10000 || code == -4001 || code == 10000
                 || code == -400 || code == -1;
+    }
+
+    /** 探测用：响应 code 正常就算这个模块能打开，内容为空不算没权限。 */
+    static boolean apiOk(JSONObject root) {
+        if (root == null) return false;
+        if (!root.has("code") && !root.has("ret") && !root.has("data")) return false;
+        int code = root.optInt("code", root.optInt("ret", 0));
+        if (isDenyCode(code)) return false;
+        return code == 0 || code == 200;
+    }
+
+    static String probeNote(JSONObject root) {
+        int code = root == null ? -1 : root.optInt("code", root.optInt("ret", 0));
+        if (root != null && (code == 0 || code == 200)) return "返回为空";
+        return "code " + code;
     }
 
     public static class ApiException extends Exception {
@@ -688,6 +703,9 @@ public class Api {
             r.put("message", "");
             r.put("hint", "");
             r.put("strategy", "");
+            r.put("album_note", "");
+            r.put("board_note", "");
+            r.put("profile_note", "");
             r.put("probed_at", Times.nowIso());
         } catch (Exception ignored) {
         }
@@ -698,6 +716,8 @@ public class Api {
             return r;
         }
         int gtk = hash33(skey);
+        String self = selfUin(cookie);
+        if (self.length() == 0) self = qq;
         String referer = "https://user.qzone.qq.com/" + qq;
 
         // 1) 说说：标准调用 → self 模式
@@ -720,61 +740,82 @@ public class Api {
             }
         }
 
-        // 2) 相册
+        // 2) 相册：uin 必须是登录账号，hostUin 才是目标；appid/source/plat 不能省
         try {
             String url = PHOTO_HOST
-                    + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "?g_tk=" + gtk
+                    + "&t=" + System.currentTimeMillis()
+                    + "&callback=_preloadCallback&callbackFun=shine"
                     + "&hostUin=" + URLEncoder.encode(qq, "UTF-8")
-                    + "&g_tk=" + gtk
-                    + "&format=jsonp&callback=_preloadCallback"
-                    + "&inCharset=utf-8&outCharset=utf-8"
-                    + "&pageNumModeSort=40&pageNumModeClass=15&mode=2";
+                    + "&uin=" + URLEncoder.encode(self, "UTF-8")
+                    + "&appid=4&inCharset=utf-8&outCharset=utf-8"
+                    + "&source=qzone&plat=qzone&format=jsonp"
+                    + "&notice=0&filter=1&handset=4"
+                    + "&pageNumModeSort=40&pageNumModeClass=15"
+                    + "&needUserInfo=1&idcNum=4&mode=2"
+                    + "&pageStart=0&pageNum=10";
             JSONObject root = unwrap(get(url, cookie, referer, insecure));
             JSONObject node = root.optJSONObject("data");
             if (node == null) node = root;
-            JSONArray albums = node.optJSONArray("albumlist");
-            if (albums == null) albums = node.optJSONArray("albums");
-            put(r, "album", albums != null && albums.length() > 0);
+            // code 正常、且返回了相册结构就算能打开；没有相册不等于没权限
+            boolean ok = apiOk(root) && (node.has("albumlist") || node.has("albums")
+                    || node.has("total") || node.has("albumCount") || node.has("nickname"));
+            put(r, "album", ok);
+            if (!ok) put(r, "album_note", probeNote(root));
             String nm = node.optString("nickname", node.optString("name", ""));
             if (nm.length() > 0 && r.optString("nickname").length() == 0) {
                 put(r, "nickname", nm);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            put(r, "album_note", String.valueOf(e.getMessage()));
         }
 
-        // 3) 留言板
+        // 3) 留言板：uin=登录账号，hostUin=目标，字段是 commentList
         try {
             String url = BOARD_HOST
-                    + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "?uin=" + URLEncoder.encode(self, "UTF-8")
                     + "&hostUin=" + URLEncoder.encode(qq, "UTF-8")
-                    + "&g_tk=" + gtk
-                    + "&format=jsonp&callback=_preloadCallback&num=5&start=0";
+                    + "&start=0&num=5"
+                    + "&format=jsonp&callback=_preloadCallback"
+                    + "&inCharset=utf-8&outCharset=utf-8"
+                    + "&ref=qzone&g_tk=" + gtk
+                    + "&hostword=0&iNotice=0";
             JSONObject root = unwrap(get(url, cookie, referer, insecure));
             JSONObject node = root.optJSONObject("data");
             if (node == null) node = root;
-            JSONArray msgs = node.optJSONArray("messageList");
-            if (msgs == null) msgs = node.optJSONArray("msglist");
-            if (msgs == null) msgs = node.optJSONArray("list");
-            put(r, "board", msgs != null && msgs.length() > 0);
-        } catch (Exception ignored) {
+            boolean ok = apiOk(root) && (node.has("commentList") || node.has("items")
+                    || node.has("total") || node.has("authorInfo") || node.has("nickname"));
+            put(r, "board", ok);
+            if (!ok) put(r, "board_note", probeNote(root));
+            JSONObject author = node.optJSONObject("authorInfo");
+            String nm = author == null ? "" : author.optString("nickname", author.optString("nick", ""));
+            if (nm.length() == 0) nm = node.optString("nickname", "");
+            if (nm.length() > 0 && r.optString("nickname").length() == 0) {
+                put(r, "nickname", nm);
+            }
+        } catch (Exception e) {
+            put(r, "board_note", String.valueOf(e.getMessage()));
         }
 
-        // 4) 个人档
+        // 4) 个人档：uin=目标，vuin=登录账号，fupdate=1
         try {
             String url = PROFILE_HOST
                     + "?uin=" + URLEncoder.encode(qq, "UTF-8")
-                    + "&hostUin=" + URLEncoder.encode(qq, "UTF-8")
-                    + "&g_tk=" + gtk
+                    + "&vuin=" + URLEncoder.encode(self, "UTF-8")
+                    + "&fupdate=1&g_tk=" + gtk
                     + "&format=jsonp&callback=_preloadCallback";
             JSONObject root = unwrap(get(url, cookie, referer, insecure));
             JSONObject node = root.optJSONObject("data");
             if (node == null) node = root;
             String nm = node.optString("nickname", node.optString("name", ""));
-            if (nm.length() > 0) {
-                put(r, "profile", true);
-                if (r.optString("nickname").length() == 0) put(r, "nickname", nm);
+            boolean ok = apiOk(root) && (nm.length() > 0 || node.has("uin"));
+            put(r, "profile", ok);
+            if (!ok) put(r, "profile_note", probeNote(root));
+            if (nm.length() > 0 && r.optString("nickname").length() == 0) {
+                put(r, "nickname", nm);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            put(r, "profile_note", String.valueOf(e.getMessage()));
         }
 
         // 5) 组织人话

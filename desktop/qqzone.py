@@ -39,7 +39,7 @@ MSGDETAIL_HOSTS = [
 # 其它模块：说说锁了，这些不一定是锁的
 PHOTO_HOST = "https://user.qzone.qq.com/proxy/domain/photo.qzone.qq.com/fcgi-bin/fcg_list_album_v3"
 BOARD_HOST = "https://user.qzone.qq.com/proxy/domain/m.qzone.qq.com/cgi-bin/new/get_msgb"
-PROFILE_HOST = "https://user.qzone.qq.com/proxy/domain/r.qzone.qq.com/cgi-bin/user/cgi_userinfo_get_all"
+PROFILE_HOST = "https://user.qzone.qq.com/proxy/domain/base.qzone.qq.com/cgi-bin/user/cgi_userinfo_get_all"
 
 JSONP_RE = re.compile(r"^[\s\w$.]*\((.*)\)[\s;]*$", re.S)
 AT_RE = re.compile(r"@\{uin:(\d+),nick:([^,}]+)[^}]*\}")
@@ -162,6 +162,29 @@ def _num(d, *keys, default=0):
             except Exception:
                 continue
     return default
+
+
+def _api_ok(d):
+    """探测用：响应 code 正常就算这个模块能打开，内容为空不算没权限。"""
+    if not isinstance(d, dict):
+        return False
+    if "code" not in d and "ret" not in d and "data" not in d:
+        return False
+    try:
+        code = int(d.get("code", d.get("ret", 0)) or 0)
+    except Exception:
+        code = 0
+    if code in DENY_CODES:
+        return False
+    return code in (0, 200)
+
+
+def _probe_note(d):
+    try:
+        code = int((d or {}).get("code", (d or {}).get("ret", 0)) or 0)
+    except Exception:
+        code = 0
+    return "返回为空" if code in (0, 200) else f"code {code}"
 
 
 def _unwrap_jsonp(text):
@@ -732,6 +755,9 @@ def probe_target(target_qq, cookie, timeout=15):
         "message": "",
         "hint": "",
         "strategy": "",
+        "album_note": "",
+        "board_note": "",
+        "profile_note": "",
         "probed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "trace": [],
     }
@@ -771,63 +797,110 @@ def probe_target(target_qq, cookie, timeout=15):
             report["hint"] = e2.message
 
     # 3) 其它模块：说说锁了，这些不一定锁
+    self_uin = cli.uin or target_qq
+
+    # 相册：uin 必须是登录账号，hostUin 才是目标；appid/source/plat 不能省
     try:
         params = {
-            "uin": target_qq,
-            "hostUin": target_qq,
             "g_tk": cli.gtk,
-            "format": "jsonp",
+            "t": int(time.time() * 1000),
             "callback": "_preloadCallback",
+            "callbackFun": "shine",
+            "hostUin": target_qq,
+            "uin": self_uin,
+            "appid": 4,
             "inCharset": "utf-8",
             "outCharset": "utf-8",
+            "source": "qzone",
+            "plat": "qzone",
+            "format": "jsonp",
+            "notice": 0,
+            "filter": 1,
+            "handset": 4,
             "pageNumModeSort": 40,
             "pageNumModeClass": 15,
+            "needUserInfo": 1,
+            "idcNum": 4,
             "mode": 2,
+            "pageStart": 0,
+            "pageNum": 10,
         }
         r = cli.get(PHOTO_HOST, params=params, referer=_referer(target_qq), tag="album")
         if r.status_code == 200:
             d = _unwrap_jsonp(r.text)
             node = d.get("data") if isinstance(d.get("data"), dict) else d
-            albums = _pick(node, "albumlist", "albums", default=[]) or []
-            report["album"] = isinstance(albums, list) and len(albums) > 0
+            # code 正常、且返回了相册结构就算能打开；没有相册不等于没权限
+            node_ok = isinstance(node, dict) and any(
+                k in node for k in ("albumlist", "albums", "total", "albumCount", "nickname")
+            )
+            ok = _api_ok(d) and node_ok
+            report["album"] = ok
+            if not ok:
+                report["album_note"] = _probe_note(d)
             if not report["nickname"]:
                 report["nickname"] = str(_pick(node, "nickname", "name", default="") or "")
-    except Exception:
-        pass
+    except Exception as e:
+        report["album_note"] = str(e)[:120]
 
+    # 留言板：uin=登录账号，hostUin=目标，字段是 commentList
     try:
         params = {
-            "uin": target_qq,
+            "uin": self_uin,
             "hostUin": target_qq,
-            "g_tk": cli.gtk,
+            "start": 0,
+            "num": 5,
             "format": "jsonp",
             "callback": "_preloadCallback",
-            "num": 5,
-            "start": 0,
+            "inCharset": "utf-8",
+            "outCharset": "utf-8",
+            "ref": "qzone",
+            "g_tk": cli.gtk,
+            "hostword": 0,
+            "iNotice": 0,
         }
         r = cli.get(BOARD_HOST, params=params, referer=_referer(target_qq), tag="board")
         if r.status_code == 200:
             d = _unwrap_jsonp(r.text)
             node = d.get("data") if isinstance(d.get("data"), dict) else d
-            msgs = _pick(node, "messageList", "msglist", "list", default=[]) or []
-            report["board"] = isinstance(msgs, list) and len(msgs) > 0
-    except Exception:
-        pass
+            node_ok = isinstance(node, dict) and any(
+                k in node for k in ("commentList", "items", "total", "authorInfo", "nickname")
+            )
+            ok = _api_ok(d) and node_ok
+            report["board"] = ok
+            if not ok:
+                report["board_note"] = _probe_note(d)
+            if not report["nickname"]:
+                author = node.get("authorInfo") if isinstance(node, dict) else None
+                if isinstance(author, dict):
+                    report["nickname"] = str(
+                        _pick(author, "nickname", "nick", default="") or ""
+                    )
+    except Exception as e:
+        report["board_note"] = str(e)[:120]
 
+    # 个人档：uin=目标，vuin=登录账号，fupdate=1
     try:
-        params = {"uin": target_qq, "hostUin": target_qq, "g_tk": cli.gtk,
-                  "format": "jsonp", "callback": "_preloadCallback"}
+        params = {
+            "uin": target_qq,
+            "vuin": self_uin,
+            "fupdate": 1,
+            "g_tk": cli.gtk,
+            "format": "jsonp",
+            "callback": "_preloadCallback",
+        }
         r = cli.get(PROFILE_HOST, params=params, referer=_referer(target_qq), tag="profile")
         if r.status_code == 200:
             d = _unwrap_jsonp(r.text)
             node = d.get("data") if isinstance(d.get("data"), dict) else d
             nm = str(_pick(node, "nickname", "name", default="") or "")
-            if nm:
-                report["profile"] = True
-                if not report["nickname"]:
-                    report["nickname"] = nm
-    except Exception:
-        pass
+            ok = _api_ok(d) and bool(nm or (isinstance(node, dict) and node.get("uin")))
+            report["profile"] = ok
+            if not ok:
+                report["profile_note"] = _probe_note(d)
+            if nm and not report["nickname"]:
+                report["nickname"] = nm
+    except Exception as e:
+        report["profile_note"] = str(e)[:120]
 
     # 4) 组织人话
     if report["moods"]:

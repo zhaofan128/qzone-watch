@@ -559,9 +559,9 @@ function showProbe(target, res) {
   }
 
   line("说说 / 动态", r.moods, r.strategy || "");
-  line("相册", r.album);
-  line("留言板", r.board);
-  line("个人档", r.profile);
+  line("相册", r.album, r.album_note || "");
+  line("留言板", r.board, r.board_note || "");
+  line("个人档", r.profile, r.profile_note || "");
 
   if (r.nickname) {
     body.appendChild(el("div", "probe-note", "昵称：" + r.nickname));
