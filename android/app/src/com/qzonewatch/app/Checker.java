@@ -9,8 +9,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 检查一轮：逐个监控对象抓取、比对新增、写缓存、发通知。
@@ -155,10 +157,38 @@ public class Checker {
                 t.put("strategy", strategy);
 
                 boolean baseline = !t.optBoolean("baseline_done", false);
+                // 老版本只拉过 30 条，升级后补一次历史；新对象在建基线时本来就补
+                boolean needBackfill = baseline || !t.optBoolean("backfill_v2", false);
                 List<JSONObject> incoming = new ArrayList<JSONObject>();
                 for (int i = 0; i < fresh.length(); i++) {
                     JSONObject p = fresh.optJSONObject(i);
                     if (p != null) incoming.add(p);
+                }
+                // 第一页之后进来的都是补的历史，不能当成本轮新增去发通知
+                int firstPageCount = incoming.size();
+
+                // 首次建立基线时多翻两页，别让新对象只有最近 30 条。
+                // 后续增量检查只拉第一页，够覆盖新增。
+                if (needBackfill) {
+                    boolean backfillOk = true;
+                    String mode = strategy.endsWith("self") ? "self" : "target";
+                    for (int page = 1; page <= 2; page++) {
+                        try {
+                            JSONObject more = Api.fetch(qq, acc.optString("cookie", ""),
+                                    s.insecure(), mode, page * 30);
+                            JSONArray arr = more.optJSONArray("posts");
+                            if (arr == null || arr.length() == 0) break;
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject p = arr.optJSONObject(i);
+                                if (p != null) incoming.add(p);
+                            }
+                            if (arr.length() < 30) break;
+                        } catch (Exception e) {
+                            backfillOk = false;
+                            break;
+                        }
+                    }
+                    if (backfillOk) t.put("backfill_v2", true);
                 }
 
                 Map<String, JSONObject> old = new HashMap<String, JSONObject>();
@@ -170,14 +200,19 @@ public class Checker {
 
                 List<JSONObject> merged = new ArrayList<JSONObject>();
                 List<JSONObject> newly = new ArrayList<JSONObject>();
+                Set<String> seen = new HashSet<String>();
 
-                for (JSONObject p : incoming) {
+                for (int idx = 0; idx < incoming.size(); idx++) {
+                    JSONObject p = incoming.get(idx);
                     String id = p.optString("id");
+                    // 翻页补历史时接口万一忽略 pos，会把同一页返回两次；按 id 去重
+                    if (id.length() == 0 || !seen.add(id)) continue;
+                    boolean fromBackfill = idx >= firstPageCount;
                     JSONObject prev = old.get(id);
                     if (prev == null) {
-                        p.put("is_new", !baseline);
+                        p.put("is_new", !baseline && !fromBackfill);
                         p.put("first_seen_at", Times.nowIso());
-                        newly.add(p);
+                        if (!fromBackfill) newly.add(p);
                     } else {
                         p.put("is_new", prev.optBoolean("is_new", false));
                         p.put("first_seen_at",
@@ -257,7 +292,7 @@ public class Checker {
                 res.put("qq", qq);
                 res.put("nickname", nickname);
                 res.put("new", newly.size());
-                res.put("count", fresh.length());
+                res.put("count", baseline ? out.length() : fresh.length());
                 res.put("baseline", baseline);
                 res.put("account_id", accId);
                 res.put("account_label", accLabel);

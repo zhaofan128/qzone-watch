@@ -256,6 +256,15 @@ public class Api {
         return u;
     }
 
+    /** 从原始内容里取第一个 @ 提及的昵称（空间的原生提及是 @{uin:..,nick:..}）。 */
+    static String mentionName(String raw) {
+        if (raw == null || raw.length() == 0) return "";
+        Matcher m = AT_RE.matcher(raw);
+        if (!m.find()) return "";
+        String n = m.group(2);
+        return n == null ? "" : n.trim();
+    }
+
     // ==================================================================
     // 说说列表
     // ==================================================================
@@ -264,9 +273,15 @@ public class Api {
      *
      * @param uinMode "target" = uin 填目标（网页版标准调用）；
      *                "self"   = uin 填自己 + hostuin 填目标（部分接口版本认这个）
+     * @param pos     从第几条开始，用于首次建立基线时往回多翻几页
      * @return {posts: JSONArray, nickname: String, strategy: String, code: int}
      */
     public static JSONObject fetch(String qq, String cookie, boolean insecure, String uinMode)
+            throws Exception {
+        return fetch(qq, cookie, insecure, uinMode, 0);
+    }
+
+    public static JSONObject fetch(String qq, String cookie, boolean insecure, String uinMode, int pos)
             throws Exception {
         String skey = findSkey(cookie);
         if (skey.length() == 0) {
@@ -284,7 +299,8 @@ public class Api {
                 if ("self".equals(uinMode)) {
                     url.append("&hostuin=").append(URLEncoder.encode(qq, "UTF-8"));
                 }
-                url.append("&ftype=0&sort=0&pos=0&num=30&replynum=50")
+                url.append("&ftype=0&sort=0&pos=").append(Math.max(0, pos))
+                   .append("&num=30&replynum=50")
                    .append("&g_tk=").append(gtk)
                    .append("&callback=_preloadCallback&code_version=1&format=jsonp")
                    .append("&need_private_comment=1");
@@ -357,13 +373,19 @@ public class Api {
 
     /** 默认策略：先按标准调用，被拒再换 uin=self。 */
     public static JSONObject fetch(String qq, String cookie, boolean insecure) throws Exception {
+        return fetch(qq, cookie, insecure, 0);
+    }
+
+    /** 从 pos 开始拉一页，鉴权策略与首页保持一致。 */
+    public static JSONObject fetch(String qq, String cookie, boolean insecure, int pos)
+            throws Exception {
         try {
-            return fetch(qq, cookie, insecure, "target");
+            return fetch(qq, cookie, insecure, "target", pos);
         } catch (ApiException e) {
             String m = e.getMessage();
             if (m != null && m.contains("没有访问权限")) {
                 // 换个调用形态再试一次，有些账号组合只认这一种
-                return fetch(qq, cookie, insecure, "self");
+                return fetch(qq, cookie, insecure, "self", pos);
             }
             throw e;
         }
@@ -537,7 +559,8 @@ public class Api {
 
     private static JSONObject commentNode(JSONObject c, String replyTo) {
         if (c == null) return null;
-        String ct = clean(c.optString("content", c.optString("con", "")));
+        String raw = c.optString("content", c.optString("con", ""));
+        String ct = clean(raw);
         if (ct.length() == 0) return null;
         try {
             JSONObject o = new JSONObject();
@@ -549,11 +572,15 @@ public class Api {
             o.put("name", name);
             o.put("uin", c.optString("uin", ""));
 
-            String target = replyTo;
+            // 内容里已经带了 @某人 时，不要再补「回复 上级：」，
+            // 否则会出现「回复 张三：@张三 ……」这种名字重复两遍的情况。
+            String mentioned = mentionName(raw);
+            String target = mentioned.length() > 0 ? mentioned : replyTo;
             if (target.length() == 0) {
-                target = c.optString("reply_name", c.optString("replyname", ""));
+                target = c.optString("reply_name", c.optString("replyname", "")).trim();
             }
-            if (target.length() > 0 && !ct.startsWith("回复")) {
+            if (target.length() > 0 && mentioned.length() == 0
+                    && !ct.startsWith("回复") && !ct.startsWith("@")) {
                 ct = "回复 " + target + "：" + ct;
             }
             o.put("text", ct);

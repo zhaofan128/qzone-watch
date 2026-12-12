@@ -396,7 +396,7 @@ class Store:
                 for k in ("nickname", "note", "account_id", "strategy"):
                     if k in patch:
                         t[k] = str(patch[k] or "")
-                for k in ("enabled", "baseline_done"):
+                for k in ("enabled", "baseline_done", "backfill_v2"):
                     if k in patch:
                         t[k] = bool(patch[k])
                 if "probe" in patch:

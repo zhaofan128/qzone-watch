@@ -290,16 +290,21 @@ def _parse_comment_node(c, reply_to=""):
     """一条评论（或一条楼中楼回复）。"""
     if not isinstance(c, dict):
         return None
-    text = clean_text(_pick(c, "content", "con", default="") or "")
+    raw = _pick(c, "content", "con", default="") or ""
+    text = clean_text(raw)
     if not text:
         return None
     name = str(_pick(c, "name", "nickname", "nick", default="") or "").strip()
     if not name:
         name = "QQ " + str(_pick(c, "uin", default="")) if _pick(c, "uin") else "好友"
-    target_name = reply_to or str(
+    # 内容里已经带了 @某人 时，不要再补「回复 上级：」，
+    # 否则会出现「回复 张三：@张三 ……」这种名字重复两遍的情况。
+    m = AT_RE.search(str(raw))
+    mentioned = (m.group(2) or "").strip() if m else ""
+    target_name = mentioned or reply_to or str(
         _pick(c, "reply_name", "replyname", "rieger", default="") or ""
     ).strip()
-    if target_name and not text.startswith("回复"):
+    if target_name and not mentioned and not text.startswith("回复") and not text.startswith("@"):
         text = f"回复 {target_name}：{text}"
     return {
         "id": str(_pick(c, "tid", "id", "commentid", default="") or ""),
@@ -407,12 +412,13 @@ def _normalize_post(item, target_qq, source="qzone"):
 # ---------------------------------------------------------------------------
 # 说说列表
 # ---------------------------------------------------------------------------
-def fetch_moods(target_qq, cookie, num=30, timeout=15, client=None, uin_mode="target"):
+def fetch_moods(target_qq, cookie, num=30, timeout=15, client=None, uin_mode="target", pos=0):
     """拉目标 QQ 的说说列表，返回 (posts, nickname, meta)。
 
     uin_mode:
       target   —— uin=目标（网页版标准调用，鉴权按登录账号判）
       self     —— uin=自己 & hostuin=目标（部分接口版本认这个组合）
+    pos: 从第几条开始，用于首次建立基线时往回多翻几页。
     """
     cli = client or Client(cookie, timeout)
     if not cli.ok():
@@ -431,7 +437,7 @@ def fetch_moods(target_qq, cookie, num=30, timeout=15, client=None, uin_mode="ta
             "uin": target_qq if uin_mode == "target" else (cli.uin or target_qq),
             "ftype": 0,
             "sort": 0,
-            "pos": 0,
+            "pos": max(0, int(pos or 0)),
             "num": num,
             "replynum": 30,
             "g_tk": cli.gtk,

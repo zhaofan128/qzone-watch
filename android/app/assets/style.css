@@ -342,6 +342,12 @@ select {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius);
   background: var(--surface-2);
+  cursor: pointer;
+}
+
+.target-item.active {
+  border-color: rgba(95, 211, 154, .45);
+  background: #12211b;
 }
 
 .target-item .avatar {
@@ -941,6 +947,23 @@ textarea {
   border-top: 1px solid var(--line-soft);
   font-size: 11.5px;
   color: #59616c;
+  font-family: var(--mono);
+}
+
+/* ---------------- 分页 ---------------- */
+.pager {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 20px 18px;
+}
+
+.pager-info {
+  min-width: 128px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
   font-family: var(--mono);
 }
 

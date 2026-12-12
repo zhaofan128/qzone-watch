@@ -111,20 +111,47 @@ class Monitor:
                 self.store.update_target(qq, {"nickname": nickname})
 
             baseline = not target.get("baseline_done", False)
-            fresh = self.store.upsert_posts(qq, posts, mark_new=not baseline)
+            first_page = list(posts)
+            backfill_posts = []
+            # 老版本只拉过 30 条，升级后补一次历史；新对象在建基线时本来就补
+            need_backfill = baseline or not target.get("backfill_v2", False)
+            if need_backfill:
+                backfill_ok = True
+                mode = meta.get("uin_mode") or "target"
+                for page in (1, 2):
+                    try:
+                        more, _, _ = qqzone.fetch_moods(
+                            qq, acc["cookie"], num=30, pos=page * 30, uin_mode=mode
+                        )
+                    except Exception:
+                        backfill_ok = False
+                        break
+                    if not more:
+                        break
+                    backfill_posts.extend(more)
+                    if len(more) < 30:
+                        break
+                if backfill_ok:
+                    self.store.update_target(qq, {"backfill_v2": True})
+
+            # 第一页正常判新增；补回来的历史只入库，不标记未读、不发通知
+            fresh = self.store.upsert_posts(qq, first_page, mark_new=not baseline)
+            if backfill_posts:
+                self.store.upsert_posts(qq, backfill_posts, mark_new=False)
+            total_count = len(first_page) + len(backfill_posts)
 
             self.store.set_target_result(qq, True, "", nickname=nickname, strategy=strategy)
             if baseline:
                 self.store.update_target(qq, {"baseline_done": True})
                 self.store.add_log(
                     "check",
-                    f"{nickname or qq}：首次读取完成，共 {len(posts)} 条（作为基线，不提醒）",
+                    f"{nickname or qq}：首次读取完成，共 {total_count} 条（作为基线，不提醒）",
                     ok=True,
                 )
             else:
                 self.store.add_log(
                     "check",
-                    f"{nickname or qq}：检查完成，共 {len(posts)} 条，新增 {len(fresh)} 条",
+                    f"{nickname or qq}：检查完成，共 {total_count} 条，新增 {len(fresh)} 条",
                     ok=True,
                 )
 
@@ -133,7 +160,7 @@ class Monitor:
                 "ok": True,
                 "nickname": nickname,
                 "new": fresh,
-                "count": len(posts),
+                "count": total_count,
                 "baseline": baseline,
                 "account_id": acc["id"],
                 "account_label": acc.get("label") or acc.get("uin") or "账号",

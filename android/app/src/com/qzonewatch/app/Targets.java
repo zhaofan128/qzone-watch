@@ -15,7 +15,7 @@ import org.json.JSONObject;
 public class Targets {
 
     /** 单个对象最多留多少条，防止几个对象把 SharedPreferences 撑爆 */
-    public static final int MAX_POSTS = 120;
+    public static final int MAX_POSTS = 200;
 
     /** 读列表。老版本只有单对象，这里顺手迁移过来，升级不丢数据。 */
     public static JSONArray load(Store s) {

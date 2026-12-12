@@ -16,9 +16,11 @@ var state = {
   accounts: [],
   targets: [],
   filter: "",
+  page: 0,
   nextCheckIn: null,
   statusAt: 0
 };
+var PAGE_SIZE = 10;
 
 /* ---------------- 基础工具 ---------------- */
 function el(tag, cls, text) {
@@ -66,6 +68,12 @@ function disposeCard(card) {
     lazyObserver.unobserve(imgs[i]);
     imgs[i].__lazySrc = "";
   }
+}
+
+/** 老缓存里可能存了「回复 张三：@张三 ……」，渲染时再兜底去一次重复前缀 */
+function tidyCommentText(text) {
+  if (!text || text.charAt(0) !== "回") return text || "";
+  return text.replace(/^回复\s+[^：:]{1,60}[：:]\s*@/, "@");
 }
 
 function pad(n) {
@@ -340,7 +348,10 @@ function renderTargets(list) {
   state.accounts.forEach(function (a) { accMap[a.id] = a; });
 
   list.forEach(function (t) {
-    var row = el("div", "target-item" + (t.enabled === false ? " off" : ""));
+    var row = el("div", "target-item" + (t.enabled === false ? " off" : "") +
+      (state.filter === t.qq ? " active" : ""));
+    row.setAttribute("data-qq", t.qq);
+    row.addEventListener("click", function () { selectTarget(t.qq); });
 
     var av = el("img", "avatar");
     av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + t.qq;
@@ -374,7 +385,8 @@ function renderTargets(list) {
     // 探测：这个对象到底能不能读
     var probe = el("button", "btn tiny", "探测");
     probe.title = "逐个模块检查能读到什么";
-    probe.addEventListener("click", function () {
+    probe.addEventListener("click", function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
       probe.disabled = true;
       probe.textContent = "…";
       api("/api/targets/" + t.qq + "/probe", "POST", {}).then(function (res) {
@@ -387,16 +399,16 @@ function renderTargets(list) {
 
     var only = el("button", "btn tiny", "看TA");
     only.title = "只看这个对象的动态";
-    only.addEventListener("click", function () {
-      $("filterTarget").value = t.qq;
-      state.filter = t.qq;
-      loadPosts(true);
+    only.addEventListener("click", function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      selectTarget(t.qq);
     });
     acts.appendChild(only);
 
     var del = el("button", "btn tiny danger", "移除");
     var armed = false, timer = null;
-    del.addEventListener("click", function () {
+    del.addEventListener("click", function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
       if (!armed) {
         armed = true;
         del.textContent = "确认移除";
@@ -417,6 +429,8 @@ function renderTargets(list) {
     row.appendChild(acts);
     box.appendChild(row);
   });
+
+  paintTargetActive();
 }
 
 var lastSelectsSig = "\u0000";
@@ -444,13 +458,83 @@ function renderAccountSelects(list) {
   sel.value = keep;
 
   var f = $("filterTarget");
-  var keepF = f.value;
+  var keepF = state.filter || "";
   f.innerHTML = "";
   f.appendChild(new Option("全部对象", ""));
   state.targets.forEach(function (t) {
     f.appendChild(new Option(t.nickname || ("QQ " + t.qq), t.qq));
   });
   f.value = keepF;
+  if (f.value !== keepF) {
+    state.filter = "";
+    f.value = "";
+  }
+}
+
+/* ---------------- 筛选与分页 ---------------- */
+function findTargetName(qq) {
+  for (var i = 0; i < state.targets.length; i++) {
+    if (state.targets[i].qq === qq) {
+      return state.targets[i].nickname || ("QQ " + qq);
+    }
+  }
+  return qq;
+}
+
+function paintTargetActive() {
+  var box = $("targetList");
+  if (!box || !box.querySelectorAll) return;
+  var items = box.querySelectorAll(".target-item");
+  for (var i = 0; i < items.length; i++) {
+    items[i].classList.toggle("active", items[i].getAttribute("data-qq") === state.filter);
+  }
+}
+
+function selectTarget(qq) {
+  qq = qq || "";
+  state.filter = qq;
+  state.page = 0;
+  var f = $("filterTarget");
+  if (f && f.value !== qq) f.value = qq;
+  paintTargetActive();
+  lastPostsRev = null;
+  lastPostsRevFilter = null;
+  loadPosts(true);
+
+  var feed = document.querySelector ? document.querySelector(".feed") : null;
+  if (feed && feed.scrollIntoView) {
+    feed.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function renderPager(total, pages) {
+  var pager = $("pager");
+  if (!pager) return;
+  if (!total) {
+    if (pager.style.display !== "none") pager.style.display = "none";
+    return;
+  }
+  if (pager.style.display !== "flex") pager.style.display = "flex";
+  var info = $("pagerInfo");
+  var txt = "第 " + (state.page + 1) + " / " + pages + " 页 · 共 " + total + " 条";
+  if (info && info.textContent !== txt) info.textContent = txt;
+  var prev = $("prevPage");
+  var next = $("nextPage");
+  if (prev) prev.disabled = state.page <= 0;
+  if (next) next.disabled = state.page >= pages - 1;
+}
+
+function goPage(delta) {
+  var pages = Math.max(1, Math.ceil(state.posts.length / PAGE_SIZE));
+  var next = Math.min(pages - 1, Math.max(0, state.page + delta));
+  if (next === state.page) return;
+  state.page = next;
+  renderPosts(state.posts);
+
+  var feed = document.querySelector ? document.querySelector(".feed") : null;
+  if (feed && feed.scrollIntoView) {
+    feed.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 /* ---------------- 探测结果 ---------------- */
@@ -601,7 +685,7 @@ function buildPost(p) {
         line.appendChild(arrow);
       }
       line.appendChild(el("b", null, c.name || "好友"));
-      line.appendChild(document.createTextNode("：" + (c.text || "")));
+      line.appendChild(document.createTextNode("：" + tidyCommentText(c.text || "")));
       if (c.at) line.appendChild(el("time", "cmt-time", fmtAgo(c.at)));
       cmtBox.appendChild(line);
     });
@@ -749,11 +833,18 @@ function postSig(p) {
 function renderPosts(posts) {
   state.posts = posts || [];
   var list = $("postList");
+  var total = state.posts.length;
+  var pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (state.page >= pages) state.page = pages - 1;
+  if (state.page < 0) state.page = 0;
+  var view = total
+    ? state.posts.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE)
+    : [];
 
-  $("footStat").textContent = state.posts.length ? "已存 " + state.posts.length + " 条" : "";
+  $("footStat").textContent = total ? "已存 " + total + " 条" : "";
   paintNextCheck();
 
-  if (!state.posts.length) {
+  if (!total) {
     for (var dk in cardCache) disposeCard(cardCache[dk]);
     cardCache = {};
     if (!renderedEmpty) {
@@ -767,6 +858,7 @@ function renderPosts(posts) {
       list.appendChild(box);
       renderedEmpty = true;
     }
+    renderPager(0, 1);
     return;
   }
 
@@ -780,8 +872,8 @@ function renderPosts(posts) {
   var stale = [];
   var i, p, key, sig, card, oldCard;
 
-  for (i = 0; i < state.posts.length; i++) {
-    p = state.posts[i];
+  for (i = 0; i < view.length; i++) {
+    p = view[i];
     key = postKey(p);
     sig = postSig(p);
     oldCard = cardCache[key];
@@ -823,6 +915,8 @@ function renderPosts(posts) {
     list.removeChild(cur);
     cur = next;
   }
+
+  renderPager(total, pages);
 }
 
 function paintNextCheck() {
@@ -838,9 +932,10 @@ function paintNextCheck() {
   }
 
   var head;
-  if (!posts.length) head = "还没有抓到动态";
-  else head = "共 " + posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读");
-  if (targets) head += " · " + targets + " 个对象";
+  var scope = state.filter ? ("只看 " + findTargetName(state.filter) + " · ") : "";
+  if (!posts.length) head = scope + "还没有抓到动态";
+  else head = scope + "共 " + posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读");
+  if (!state.filter && targets) head += " · " + targets + " 个对象";
   var text = head + " · " + fmtLeft(left);
   if (sub.textContent !== text) sub.textContent = text;
 }
@@ -1020,11 +1115,11 @@ function bind() {
   });
 
   $("filterTarget").addEventListener("change", function (e) {
-    state.filter = e.target.value;
-    lastPostsRev = null;
-    lastPostsRevFilter = null;
-    loadPosts(true);
+    selectTarget(e.target.value);
   });
+
+  $("prevPage").addEventListener("click", function () { goPage(-1); });
+  $("nextPage").addEventListener("click", function () { goPage(1); });
 
   $("targetQQ").addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); addTarget(); }
