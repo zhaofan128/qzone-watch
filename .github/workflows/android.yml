@@ -31,3 +31,11 @@ jobs:
         with:
           name: QzoneWatch-apk
           path: android/QzoneWatch.apk
+
+      # 打 tag 时顺带发 Release，APK 直接可下载
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/QzoneWatch.apk
+          generate_release_notes: true

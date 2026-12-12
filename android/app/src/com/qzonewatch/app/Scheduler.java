@@ -24,7 +24,7 @@ public class Scheduler {
     /** 按「上次检查 + 间隔」重排下一次；已过期则 3 秒后补一次。 */
     public static void schedule(Context ctx) {
         Store s = new Store(ctx);
-        if (s.paused() || s.cookie().length() == 0) {
+        if (s.paused() || !s.hasUsableAccount()) {
             s.setNextRunAt(0);
             cancel(ctx);
             return;
@@ -81,7 +81,7 @@ public class Scheduler {
     /** 距下次检查还有多少秒。基于 lastCheck + interval 实时算，不信任可能被推迟的闹钟时间。 */
     public static long secondsLeft(Context ctx) {
         Store s = new Store(ctx);
-        if (s.paused() || s.cookie().length() == 0) return -1;
+        if (s.paused() || !s.hasUsableAccount()) return -1;
         long interval = s.interval() * 60L * 1000L;
         long last = s.lastCheckAt();
         if (last <= 0) return -1;

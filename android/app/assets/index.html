@@ -31,10 +31,11 @@
   <!-- 未登录引导 -->
   <section class="hero" id="hero">
     <div class="eyebrow">Step 1</div>
-    <h2>先连上他的 QQ 空间</h2>
+    <h2>先连上 QQ 空间</h2>
     <p>
-      点下面的按钮，在 App 里用小号登录一次 QQ 空间。登录成功后会自动保存，
-      之后每 30 分钟帮你检查一遍，有新动态直接弹通知。
+      点下面的按钮，在 App 里登录一个 QQ 空间账号。登录成功后会自动保存，
+      之后定时帮你检查，有新动态直接弹通知。<br>
+      可以加多个账号：不同的对象用不同的号去读。
     </p>
     <button class="btn primary" id="loginBtn">登录 QQ 空间</button>
     <button class="btn" id="manualToggle">我手动填 Cookie</button>
@@ -43,7 +44,8 @@
       <button class="btn primary" id="saveCookieBtn" style="width:100%;margin-top:8px">保存 Cookie</button>
     </div>
     <div class="warn-note">
-      只有「能看到这个空间」的账号才能读到内容。如果对方设置了仅好友可见，登录的号必须是他的好友。
+      只有「能看到这个空间」的账号才能读到内容。对方设了仅好友可见时，
+      登录的号必须是他的好友——加多个号，让程序自动挑能读到的那个。
     </div>
   </section>
 
@@ -57,8 +59,11 @@
           <p id="feedSub">正在读取…</p>
         </div>
         <div class="feed-actions">
-          <button class="btn ghost small" id="readBtn">全部已读</button>
-          <button class="btn primary" id="checkBtn">立即检查</button>
+          <select id="filterTarget" class="filter-select">
+            <option value="">全部</option>
+          </select>
+          <button class="btn ghost small" id="readBtn">已读</button>
+          <button class="btn primary" id="checkBtn">检查</button>
         </div>
       </div>
 
@@ -71,13 +76,30 @@
       <div class="errbar" id="errBar"></div>
       <div class="posts" id="postList"></div>
       <div class="feed-foot">
-        <span>每轮比对最近 30 条</span>
+        <span>评论在本地展开</span>
         <span id="footStat"></span>
       </div>
     </section>
 
     <aside class="panel side">
 
+      <!-- 账号池 -->
+      <section class="block">
+        <div class="block-head">
+          <h2>账号</h2>
+          <span class="chip" id="accountChip">0 个</span>
+        </div>
+        <div id="accountList" class="account-list"></div>
+        <div class="row-btns">
+          <button class="btn" id="reloginBtn">+ 登录新账号</button>
+          <button class="btn" id="testNotifyBtn">测试通知</button>
+        </div>
+        <p class="hint">
+          每个对象能指定用哪个号读；不指定就自动挑一个能读到的。
+        </p>
+      </section>
+
+      <!-- 监控对象 -->
       <section class="block">
         <div class="block-head">
           <h2>监控对象</h2>
@@ -90,6 +112,16 @@
           <input id="targetQQ" type="text" inputmode="numeric" spellcheck="false" placeholder="输入 QQ 号">
           <button class="btn primary" id="addTargetBtn">添加</button>
         </div>
+        <label class="field">
+          <span>用哪个账号读（留空＝自动）</span>
+          <select id="targetAccount">
+            <option value="">自动挑一个能读到的</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>备注（可选）</span>
+          <input id="targetNote" type="text" spellcheck="false" placeholder="比如「老同学」">
+        </label>
         <p class="hint">可以加多个对象，各自记录动态、各自提醒。</p>
 
         <label class="field">
@@ -99,18 +131,7 @@
         <button class="btn" id="saveIntervalBtn" style="width:100%">保存间隔</button>
       </section>
 
-      <section class="block">
-        <div class="block-head">
-          <h2>登录状态</h2>
-          <span class="chip" id="cookieChip">未登录</span>
-        </div>
-        <p class="hint" id="cookieHint">还没有登录，上面点「登录 QQ 空间」即可。</p>
-        <div class="row-btns">
-          <button class="btn" id="reloginBtn">重新登录</button>
-          <button class="btn" id="testNotifyBtn">测试通知</button>
-        </div>
-      </section>
-
+      <!-- 提醒 -->
       <section class="block">
         <div class="block-head">
           <h2>提醒</h2>
@@ -131,6 +152,18 @@
           <span>系统还没允许通知，新动态不会弹出来</span>
           <button class="mini-btn" id="openNotifyBtn">去开启</button>
         </div>
+
+        <div class="toggle-row" style="margin-top:10px">
+          <div>
+            <div class="label">指定账号失败时换号</div>
+            <div class="desc">开着更容易读到「仅好友可见」的对象</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="fallbackToggle" checked>
+            <span></span>
+          </label>
+        </div>
+
         <div class="toggle-row" style="margin-top:10px">
           <div>
             <div class="label">暂停检查</div>
@@ -180,6 +213,18 @@
 
     </aside>
   </main>
+</div>
+
+<!-- 权限探测结果 -->
+<div class="modal" id="probeModal">
+  <div class="modal-box">
+    <h3 id="probeTitle">权限探测</h3>
+    <div class="sub" id="probeSub">逐个模块检查这个对象能读到什么。</div>
+    <div id="probeBody"></div>
+    <div class="btn-row" style="margin-top:16px">
+      <button class="btn" id="closeProbe">关闭</button>
+    </div>
+  </div>
 </div>
 
 <div class="toasts" id="toasts"></div>

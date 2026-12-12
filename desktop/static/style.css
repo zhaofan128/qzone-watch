@@ -1087,3 +1087,340 @@ textarea {
     gap: 10px;
   }
 }
+
+/* ==========================================================================
+   v2 新增：账号池、对象绑定、评论楼中楼、权限探测
+   ========================================================================== */
+
+/* ---------------- 账号列表 ---------------- */
+.account-list,
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.account-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+
+.account-item.off,
+.target-item.off {
+  opacity: 0.55;
+}
+
+.ai-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ai-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ai-uin {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.ai-sub,
+.ti-acc {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ai-sub.bad,
+.ti-sub.bad {
+  color: var(--amber);
+}
+
+.ai-err,
+.ti-err {
+  font-size: 11px;
+  color: var(--red);
+  margin-top: 3px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.ai-acts,
+.ti-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.btn.tiny {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 5px;
+  line-height: 1.6;
+  min-width: 34px;
+}
+
+.btn.tiny.danger {
+  color: var(--red);
+  border-color: rgba(226, 112, 109, 0.3);
+}
+
+.btn.tiny.danger.armed {
+  background: rgba(226, 112, 109, 0.16);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.account-add {
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-soft);
+}
+
+.account-add input[type="text"] {
+  width: 100%;
+  margin-bottom: 7px;
+}
+
+/* ---------------- 对象列表 ---------------- */
+.target-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+
+.target-item .avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: var(--surface-3);
+}
+
+.ti-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.ti-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ti-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.ti-note {
+  font-size: 11px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+
+.target-add {
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-soft);
+}
+
+.target-add .field {
+  margin-bottom: 8px;
+}
+
+.chip.tiny {
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+/* 下拉框跟着主题走 */
+select,
+.filter-select {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--text);
+  outline: none;
+  cursor: pointer;
+}
+
+select:focus,
+.filter-select:focus {
+  border-color: var(--accent-dim);
+}
+
+.filter-select {
+  width: auto;
+  max-width: 150px;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+/* ---------------- 评论：楼中楼 + 分页 ---------------- */
+.comment.reply {
+  padding-left: 16px;
+  position: relative;
+}
+
+.comment.reply .cmt-arrow {
+  position: absolute;
+  left: 3px;
+  color: #3d4750;
+  font-size: 11px;
+}
+
+.comment .cmt-time {
+  font-size: 10.5px;
+  color: #5b636d;
+  margin-left: 7px;
+  font-family: var(--mono);
+}
+
+.comment-empty {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+
+.comment-empty a {
+  color: #86b8e8;
+  text-decoration: none;
+}
+
+.comment-empty a:hover {
+  text-decoration: underline;
+}
+
+.cmt-more {
+  margin-top: 7px;
+}
+
+/* ---------------- 权限探测 ---------------- */
+.probe-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+
+.probe-row:last-of-type {
+  border-bottom: 0;
+}
+
+.probe-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.probe-dot.ok {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(95, 211, 154, 0.12);
+}
+
+.probe-dot.no {
+  background: #4a525c;
+}
+
+.probe-label {
+  flex: 1;
+  color: var(--text-2);
+}
+
+.probe-val {
+  font-size: 12px;
+  font-family: var(--mono);
+}
+
+.probe-val.ok {
+  color: var(--accent);
+}
+
+.probe-val.no {
+  color: var(--muted);
+}
+
+.probe-extra {
+  font-size: 10.5px;
+  color: #5b636d;
+  font-family: var(--mono);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.probe-note {
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.7;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #0e1114;
+  border: 1px solid #1c2127;
+  word-break: break-word;
+}
+
+.probe-note.ok {
+  color: var(--accent);
+  border-color: rgba(95, 211, 154, 0.25);
+  background: rgba(95, 211, 154, 0.05);
+}
+
+.probe-note.bad {
+  color: var(--amber);
+  border-color: rgba(230, 176, 74, 0.25);
+  background: rgba(230, 176, 74, 0.05);
+}
+
+/* ---------------- 响应式：小屏把操作按钮横过来 ---------------- */
+@media (max-width: 720px) {
+  .account-item,
+  .target-item {
+    flex-wrap: wrap;
+  }
+
+  .ai-acts,
+  .ti-acts {
+    flex-direction: row;
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: 4px;
+  }
+
+  .filter-select {
+    max-width: 100%;
+  }
+}

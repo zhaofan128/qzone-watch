@@ -6,11 +6,12 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ ! -d ".venv" ]; then
-  echo "首次运行，正在准备环境..."
-  python3 -m venv .venv
-  ./.venv/bin/pip install -q --upgrade pip
-  ./.venv/bin/pip install -q -r requirements.txt
+# 依赖是可选的：装了 flask/requests 就用，没装走标准库回退。
+# 所以这里尽力装，装不上也不阻塞启动。
+if command -v pip3 >/dev/null 2>&1; then
+  pip3 install -q -r requirements.txt 2>/dev/null || true
+elif python3 -m pip --version >/dev/null 2>&1; then
+  python3 -m pip install -q -r requirements.txt 2>/dev/null || true
 fi
 
 echo ""
@@ -25,4 +26,4 @@ elif command -v xdg-open >/dev/null 2>&1; then
   (sleep 1.5; xdg-open "http://127.0.0.1:8000") &
 fi
 
-exec ./.venv/bin/python app.py
+exec python3 app.py

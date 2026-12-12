@@ -1,589 +1,873 @@
-/* QzoneWatch 前端 */
+/* QzoneWatch · 桌面网页版前端
 
-const $ = (id) => document.getElementById(id);
+   v2 变化：
+   - 账号池：多个 QQ 号各自独立，可增删改测
+   - 对象绑定：每个监控对象可指定用哪个账号读
+   - 评论内联：说说的评论直接在卡片里展开，支持楼中楼和分页
+*/
 
-const state = {
+var $ = function (id) { return document.getElementById(id); };
+
+var state = {
   config: null,
   meta: null,
-  demo: true,
-  knownIds: new Set(),
-  firstLoad: true,
-  pollTimer: null,
-  checking: false,
+  posts: [],
+  logs: [],
+  accounts: [],
+  targets: [],
+  filter: "",
+  nextCheckIn: null,
+  statusAt: 0
 };
 
-/* ---------------- 工具 ---------------- */
-function toast(msg, kind = "") {
-  const el = document.createElement("div");
-  el.className = "toast " + kind;
-  el.textContent = msg;
-  $("toasts").appendChild(el);
-  setTimeout(() => {
-    el.style.opacity = "0";
-    el.style.transition = "opacity .25s";
-    setTimeout(() => el.remove(), 260);
-  }, 3600);
-}
-
-function pad(n) {
-  return String(n).padStart(2, "0");
-}
-
-function parseDate(s) {
-  if (!s) return null;
-  const d = new Date(s);
-  return isNaN(d.getTime()) ? null : d;
-}
-
-function fmtTime(s) {
-  const d = parseDate(s);
-  if (!d) return "—";
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  const yst = new Date(now.getTime() - 86400000);
-  const isYst = d.toDateString() === yst.toDateString();
-
-  if (sameDay) return `今天 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (isYst) return `昨天 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (d.getFullYear() === now.getFullYear())
-    return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-function fmtAgo(s) {
-  const d = parseDate(s);
-  if (!d) return "";
-  const diff = Math.floor((Date.now() - d.getTime()) / 1000);
-  if (diff < 60) return "刚刚";
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return `${Math.floor(diff / 86400)} 天前`;
-}
-
-function fmtLeft(sec) {
-  if (sec == null) return "—";
-  if (sec <= 0) return "马上检查";
-  if (sec < 60) return `${sec} 秒后检查`;
-  const m = Math.floor(sec / 60);
-  if (m < 60) return `${m} 分钟后检查`;
-  const h = Math.floor(m / 60);
-  return `${h} 小时 ${m % 60} 分后检查`;
-}
-
-/* 清理空间正文里的特殊标记 */
-function cleanText(t) {
-  if (!t) return "";
-  return t
-    .replace(/\[em\](?:e\d+|[\s\S]*?)\[\/em\]/g, "")
-    .replace(/@\{uin:\d+,nick:([^,}]+)[^}]*\}/g, "@$1")
-    .replace(/@\{uin:\d+,nick:([^,}]+),name:([^}]+)\}/g, "@$2")
-    .trim();
-}
-
-/* ---------------- 顶部状态 ---------------- */
-function renderState() {
-  const cfg = state.config || {};
-  const chip = $("stateChip");
-  const txt = $("stateText");
-  chip.className = "state";
-
-  if (!cfg.cookie_set) {
-    chip.classList.add("warn");
-    txt.textContent = "待配置登录";
-  } else if (cfg.paused) {
-    txt.textContent = "已暂停";
-  } else if (state.meta && state.meta.last_check_ok === false) {
-    chip.classList.add("err");
-    txt.textContent = "上次检查失败";
-  } else {
-    chip.classList.add("live");
-    txt.textContent = "监控中";
-  }
-
-  // 失败原因直接亮在动态区顶部
-  const bar = $("errBar");
-  const err = (state.meta || {}).last_error;
-  if (cfg.cookie_set && err && state.meta.last_check_ok === false) {
-    bar.innerHTML = "";
-    bar.appendChild(document.createTextNode("上次检查失败："));
-    bar.appendChild(document.createTextNode(err));
-    const tip = document.createElement("span");
-    tip.style.color = "#a07b7a";
-    tip.textContent = "  点「立即检查」可重试。";
-    bar.appendChild(tip);
-    bar.classList.add("show");
-  } else {
-    bar.classList.remove("show");
-  }
-}
-
-function renderTarget() {
-  const cfg = state.config || {};
-  const qq = cfg.target_qq || "";
-  const shown = qq || "未设置";
-  $("targetName").textContent = cfg.nickname ? `${cfg.nickname}` : shown;
-  $("targetName").title = qq;
-  $("targetChip").textContent = qq ? (cfg.nickname ? qq : "QQ") : "—";
-  $("targetQQ").value = qq;
-  $("interval").value = cfg.interval_minutes || 30;
-
-  const img = $("avatar");
-  if (qq) {
-    img.style.visibility = "";
-    img.src = `https://q1.qlogo.cn/g?b=sdk&s=100&nk=${qq}`;
-    img.onerror = () => {
-      const fb = document.createElement("div");
-      fb.className = "avatar-fallback";
-      fb.textContent = String(qq).slice(-2);
-      img.replaceWith(fb);
-    };
-  } else {
-    img.style.visibility = "hidden";
-    img.onerror = null;
-  }
-
-  const meta = state.meta || {};
-  if (!cfg.cookie_set) {
-    $("targetSub").textContent = "未启用，显示的是示例";
-  } else {
-    const left = fmtLeft(state.nextCheckIn);
-    const last = meta.last_check ? `上次 ${fmtAgo(meta.last_check)}` : "还没有检查过";
-    $("targetSub").textContent = `${last} · ${left}`;
-  }
-}
-
-function renderChips() {
-  const cfg = state.config || {};
-  const c = $("cookieChip");
-  if (cfg.cookie_set) {
-    c.textContent = "已填写";
-    c.className = "chip on";
-  } else {
-    c.textContent = "未配置";
-    c.className = "chip warn";
-  }
-
-  const p = $("pushChip");
-  if (cfg.webhook_url) {
-    p.textContent = "已开启";
-    p.className = "chip on";
-    $("webhookInput").value = cfg.webhook_url;
-  } else {
-    p.textContent = "未配置";
-    p.className = "chip";
-  }
-
-  $("notifyToggle").checked = !!cfg.notify_browser;
-  $("pauseToggle").checked = !!cfg.paused;
-  $("demoNotice").classList.toggle("show", !!state.demo);
-}
-
-function renderLogs(logs) {
-  const ul = $("logs");
-  ul.innerHTML = "";
-  if (!logs || !logs.length) {
-    const li = document.createElement("li");
-    li.innerHTML = '<time>--:--</time><span>暂无记录</span>';
-    ul.appendChild(li);
-    return;
-  }
-  logs.forEach((l) => {
-    const li = document.createElement("li");
-    const t = parseDate(l.at);
-    const time = document.createElement("time");
-    time.textContent = t ? `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}` : "--";
-    const span = document.createElement("span");
-    span.textContent = l.message + (l.count > 1 ? ` ×${l.count}` : "");
-    if (!l.ok) span.className = "bad";
-    li.append(time, span);
-    ul.appendChild(li);
-  });
-}
-
-/* ---------------- 动态列表 ---------------- */
+/* ---------------- 基础工具 ---------------- */
 function el(tag, cls, text) {
-  const n = document.createElement(tag);
+  var n = document.createElement(tag);
   if (cls) n.className = cls;
   if (text != null) n.textContent = text;
   return n;
 }
 
+function pad(n) {
+  var s = String(n);
+  return s.length < 2 ? "0" + s : s;
+}
+
+function parseDate(s) {
+  if (!s) return null;
+  var d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function fmtTime(s) {
+  var d = parseDate(s);
+  if (!d) return "—";
+  var now = new Date();
+  if (d.toDateString() === now.toDateString())
+    return "今天 " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  var yst = new Date(now.getTime() - 86400000);
+  if (d.toDateString() === yst.toDateString())
+    return "昨天 " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  if (d.getFullYear() === now.getFullYear())
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+}
+
+function fmtAgo(s) {
+  var d = parseDate(s);
+  if (!d) return "";
+  var diff = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (diff < 0) return "刚刚";
+  if (diff < 60) return "刚刚";
+  if (diff < 3600) return Math.floor(diff / 60) + " 分钟前";
+  if (diff < 86400) return Math.floor(diff / 3600) + " 小时前";
+  return Math.floor(diff / 86400) + " 天前";
+}
+
+function fmtLeft(sec) {
+  if (sec == null || sec < 0) return "—";
+  if (sec <= 0) return "马上检查";
+  if (sec < 60) return sec + " 秒后";
+  var m = Math.floor(sec / 60);
+  if (m < 60) return m + " 分钟后";
+  return Math.floor(m / 60) + " 小时 " + (m % 60) + " 分后";
+}
+
+function toast(msg, kind) {
+  var t = el("div", "toast " + (kind || ""), msg);
+  $("toasts").appendChild(t);
+  setTimeout(function () {
+    t.style.opacity = "0";
+    t.style.transition = "opacity .25s";
+    setTimeout(function () { t.remove(); }, 260);
+  }, 3600);
+}
+
+function api(path, method, body) {
+  var opt = { method: method || "GET", headers: {} };
+  if (body !== undefined) {
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  return fetch(path, opt).then(function (r) {
+    return r.json().catch(function () { return { ok: false, error: "返回不是 JSON" }; });
+  }).then(function (res) {
+    if (res && res.ok === false && res.error) {
+      var e = new Error(res.error);
+      e.payload = res;
+      throw e;
+    }
+    return res;
+  });
+}
+
+/* ---------------- 状态渲染 ---------------- */
+function applyStatus(data) {
+  state.config = data.config || {};
+  state.meta = data.meta || {};
+  state.logs = data.logs || [];
+  state.accounts = state.config.accounts || [];
+  state.targets = state.config.targets || [];
+  state.nextCheckIn = data.next_check_in;
+  state.statusAt = Date.now();
+
+  var cfg = state.config;
+  var chip = $("stateChip");
+  var txt = $("stateText");
+  chip.className = "state";
+
+  if (!state.accounts.length) {
+    chip.classList.add("warn");
+    txt.textContent = "未添加账号";
+  } else if (cfg.paused) {
+    txt.textContent = "已暂停";
+  } else if (state.meta.last_check_ok === false) {
+    chip.classList.add("err");
+    txt.textContent = "检查失败";
+  } else {
+    chip.classList.add("live");
+    txt.textContent = "监控中";
+  }
+
+  $("demoNotice").style.display = data.demo ? "flex" : "none";
+
+  var bar = $("errBar");
+  if (state.accounts.length && state.meta.last_error && state.meta.last_check_ok === false) {
+    bar.textContent = "上次检查：" + state.meta.last_error;
+    bar.classList.add("show");
+  } else {
+    bar.classList.remove("show");
+  }
+
+  renderAccounts(state.accounts);
+  renderTargets(state.targets);
+  renderAccountSelects(state.accounts);
+
+  if (document.activeElement !== $("interval")) $("interval").value = cfg.interval_minutes || 30;
+  $("fallbackToggle").checked = cfg.auto_fallback !== false;
+  $("notifyToggle").checked = cfg.notify_browser !== false;
+  $("pauseToggle").checked = !!cfg.paused;
+  if (document.activeElement !== $("webhookInput")) {
+    $("webhookInput").value = cfg.webhook_url || "";
+  }
+  var pc = $("pushChip");
+  pc.textContent = cfg.webhook_set ? "已配置" : "未配置";
+  pc.className = "chip" + (cfg.webhook_set ? " on" : " warn");
+
+  renderLogs(state.logs);
+  paintNextCheck();
+}
+
+/* ---------------- 账号列表 ---------------- */
+function renderAccounts(list) {
+  var box = $("accountList");
+  $("accountChip").textContent = list.length + " 个";
+  box.innerHTML = "";
+
+  if (!list.length) {
+    box.appendChild(el("div", "target-empty", "还没有账号。下面粘贴一个 Cookie 加进来。"));
+    return;
+  }
+
+  list.forEach(function (a) {
+    var row = el("div", "account-item" + (a.enabled === false ? " off" : ""));
+
+    var main = el("div", "ai-main");
+    var nameRow = el("div", "ai-name-row");
+    nameRow.appendChild(el("span", "ai-name", a.label || "账号"));
+    if (a.uin) nameRow.appendChild(el("span", "ai-uin", "QQ " + a.uin));
+    if (a.enabled === false) nameRow.appendChild(el("span", "chip tiny", "已停用"));
+    main.appendChild(nameRow);
+
+    var bits = [];
+    if (a.last_ok === true) bits.push("上次读取成功");
+    else if (a.last_ok === false) bits.push("上次失败");
+    else bits.push("还没用过");
+    if (a.last_used_at) bits.push(fmtAgo(a.last_used_at));
+    var sub = el("div", "ai-sub" + (a.last_ok === false ? " bad" : ""), bits.join(" · "));
+    main.appendChild(sub);
+
+    if (a.last_ok === false && a.last_error) {
+      main.appendChild(el("div", "ai-err", a.last_error));
+    }
+    row.appendChild(main);
+
+    var acts = el("div", "ai-acts");
+
+    var test = el("button", "btn tiny", "测");
+    test.title = "用这个账号试读所有对象";
+    test.addEventListener("click", function () {
+      test.disabled = true;
+      test.textContent = "…";
+      api("/api/accounts/" + a.id + "/test", "POST", {}).then(function (res) {
+        var okN = (res.results || []).filter(function (r) { return r.ok; }).length;
+        toast(okN ? "这个账号能读 " + okN + "/" + res.results.length + " 个对象" : "这个账号一个都读不到",
+          okN ? "ok" : "bad");
+        refresh(true);
+      }).catch(function (e) { toast(e.message, "bad"); })
+        .then(function () { test.disabled = false; test.textContent = "测"; });
+    });
+    acts.appendChild(test);
+
+    var toggle = el("button", "btn tiny", a.enabled === false ? "启用" : "停用");
+    toggle.addEventListener("click", function () {
+      api("/api/accounts/" + a.id, "POST", { enabled: a.enabled === false }).then(function () {
+        return refresh(true);
+      }).catch(function (e) { toast(e.message, "bad"); });
+    });
+    acts.appendChild(toggle);
+
+    var del = el("button", "btn tiny danger", "删");
+    var armed = false, timer = null;
+    del.addEventListener("click", function () {
+      if (!armed) {
+        armed = true;
+        del.textContent = "确认?";
+        del.classList.add("armed");
+        timer = setTimeout(function () {
+          armed = false; del.textContent = "删"; del.classList.remove("armed");
+        }, 3500);
+        return;
+      }
+      clearTimeout(timer);
+      api("/api/accounts/" + a.id, "DELETE").then(function () {
+        toast("已移除账号");
+        return refresh(true);
+      }).catch(function (e) { toast(e.message, "bad"); });
+    });
+    acts.appendChild(del);
+
+    row.appendChild(acts);
+    box.appendChild(row);
+  });
+}
+
+/* ---------------- 监控对象列表 ---------------- */
+function renderTargets(list) {
+  var box = $("targetList");
+  $("targetChip").textContent = list.length + " 个";
+  box.innerHTML = "";
+
+  if (!list.length) {
+    box.appendChild(el("div", "target-empty", "还没有对象，下面填个 QQ 号加进来。"));
+    return;
+  }
+
+  var accMap = {};
+  state.accounts.forEach(function (a) { accMap[a.id] = a; });
+
+  list.forEach(function (t) {
+    var row = el("div", "target-item" + (t.enabled === false ? " off" : ""));
+
+    var av = el("img", "avatar");
+    av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + t.qq;
+    av.onerror = function () { av.style.visibility = "hidden"; };
+    row.appendChild(av);
+
+    var main = el("div", "ti-main");
+    main.appendChild(el("div", "ti-name", t.nickname || ("QQ " + t.qq)));
+
+    var bits = [t.qq];
+    if (t.count_new) bits.push(t.count_new + " 条未读");
+    else bits.push("共 " + (t.count_all || 0) + " 条");
+    if (t.last_ok === false) bits.push("读不到");
+    else if (t.last_check) bits.push(fmtAgo(t.last_check));
+    main.appendChild(el("div", "ti-sub" + (t.last_ok === false ? " bad" : ""), bits.join(" · ")));
+
+    // 用哪个账号读
+    var acc = t.account_id ? accMap[t.account_id] : null;
+    var accLine = el("div", "ti-acc",
+      acc ? ("账号：" + (acc.label || acc.uin)) : "账号：自动");
+    main.appendChild(accLine);
+
+    if (t.note) main.appendChild(el("div", "ti-note", t.note));
+    if (t.last_ok === false && t.last_error) {
+      main.appendChild(el("div", "ti-err", t.last_error));
+    }
+    row.appendChild(main);
+
+    var acts = el("div", "ti-acts");
+
+    // 探测：这个对象到底能不能读
+    var probe = el("button", "btn tiny", "探测");
+    probe.title = "逐个模块检查能读到什么";
+    probe.addEventListener("click", function () {
+      probe.disabled = true;
+      probe.textContent = "…";
+      api("/api/targets/" + t.qq + "/probe", "POST", {}).then(function (res) {
+        showProbe(t, res);
+        return refresh(true);
+      }).catch(function (e) { toast(e.message, "bad"); })
+        .then(function () { probe.disabled = false; probe.textContent = "探测"; });
+    });
+    acts.appendChild(probe);
+
+    var only = el("button", "btn tiny", "看TA");
+    only.title = "只看这个对象的动态";
+    only.addEventListener("click", function () {
+      $("filterTarget").value = t.qq;
+      state.filter = t.qq;
+      loadPosts(true);
+    });
+    acts.appendChild(only);
+
+    var del = el("button", "btn tiny danger", "移除");
+    var armed = false, timer = null;
+    del.addEventListener("click", function () {
+      if (!armed) {
+        armed = true;
+        del.textContent = "确认移除";
+        del.classList.add("armed");
+        timer = setTimeout(function () {
+          armed = false; del.textContent = "移除"; del.classList.remove("armed");
+        }, 4000);
+        return;
+      }
+      clearTimeout(timer);
+      api("/api/targets/" + t.qq, "DELETE").then(function () {
+        toast("已移除 " + t.qq);
+        return refresh(true, true);
+      }).catch(function (e) { toast(e.message, "bad"); });
+    });
+    acts.appendChild(del);
+
+    row.appendChild(acts);
+    box.appendChild(row);
+  });
+}
+
+function renderAccountSelects(list) {
+  var sel = $("targetAccount");
+  var keep = sel.value;
+  sel.innerHTML = "";
+  sel.appendChild(new Option("自动挑一个能读到的", ""));
+  list.forEach(function (a) {
+    sel.appendChild(new Option((a.label || "账号") + (a.uin ? "（" + a.uin + "）" : ""), a.id));
+  });
+  sel.value = keep;
+
+  var f = $("filterTarget");
+  var keepF = f.value;
+  f.innerHTML = "";
+  f.appendChild(new Option("全部对象", ""));
+  state.targets.forEach(function (t) {
+    f.appendChild(new Option(t.nickname || ("QQ " + t.qq), t.qq));
+  });
+  f.value = keepF;
+}
+
+/* ---------------- 探测结果 ---------------- */
+function showProbe(target, res) {
+  var r = res.report || {};
+  $("probeTitle").textContent = "权限探测 · " + (target.nickname || target.qq);
+  $("probeSub").textContent = r.account_label
+    ? "用账号「" + r.account_label + "」探测的结果"
+    : "探测结果";
+
+  var body = $("probeBody");
+  body.innerHTML = "";
+
+  function line(label, ok, extra) {
+    var row = el("div", "probe-row");
+    var dot = el("i", "probe-dot " + (ok ? "ok" : "no"));
+    row.appendChild(dot);
+    row.appendChild(el("span", "probe-label", label));
+    row.appendChild(el("span", "probe-val" + (ok ? " ok" : " no"), ok ? "可读" : "读不到"));
+    if (extra) row.appendChild(el("span", "probe-extra", extra));
+    body.appendChild(row);
+  }
+
+  line("说说 / 动态", r.moods, r.strategy || "");
+  line("相册", r.album);
+  line("留言板", r.board);
+  line("个人档", r.profile);
+
+  if (r.nickname) {
+    body.appendChild(el("div", "probe-note", "昵称：" + r.nickname));
+  }
+
+  if (res.readable) {
+    body.appendChild(el("div", "probe-note ok", "这个对象能读，已经可以直接监控。"));
+  } else {
+    var hint = el("div", "probe-note bad", r.hint || "读不到");
+    body.appendChild(hint);
+    if ((res.attempts || []).length > 1) {
+      var tried = el("div", "probe-note");
+      tried.textContent = "试过的账号：" + res.attempts.map(function (a) {
+        return (a.account_label || "账号") + (a.moods ? "（可读）" : "（读不到）");
+      }).join("、");
+      body.appendChild(tried);
+    }
+  }
+
+  $("probeModal").classList.add("show");
+}
+
+/* ---------------- 日志 ---------------- */
+function renderLogs(logs) {
+  var ul = $("logs");
+  ul.innerHTML = "";
+  if (!logs || !logs.length) {
+    var li = el("li");
+    li.innerHTML = "<time>--:--</time><span>暂无记录</span>";
+    ul.appendChild(li);
+    return;
+  }
+  logs.forEach(function (l) {
+    var li = el("li");
+    var d = parseDate(l.at);
+    li.appendChild(el("time", null, d
+      ? pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes())
+      : "--"));
+    var span = el("span", null, l.message + (l.count > 1 ? " ×" + l.count : ""));
+    if (!l.ok) span.className = "bad";
+    li.appendChild(span);
+    ul.appendChild(li);
+  });
+}
+
+/* ---------------- 动态卡片 ---------------- */
 function buildPost(p) {
-  const card = el("article", "post" + (p.is_new ? " is-new" : ""));
+  var card = el("article", "post" + (p.is_new ? " is-new" : ""));
 
-  const top = el("div", "post-top");
-  const av = document.createElement("img");
-  av.className = "post-avatar";
-  av.src = `https://q1.qlogo.cn/g?b=sdk&s=100&nk=${(state.config || {}).target_qq || ""}`;
-  av.alt = "";
-  av.onerror = () => av.remove();
+  var ownerQq = p.target_qq || "";
+  var ownerName = p.target_nickname || ("QQ " + ownerQq);
 
+  var top = el("div", "post-top");
+  var av = el("img", "post-avatar");
+  av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + ownerQq;
+  av.onerror = function () { av.remove(); };
   top.appendChild(av);
-  top.appendChild(el("span", "post-who", (state.config || {}).nickname || `QQ ${(state.config || {}).target_qq || ""}`));
+
+  var who = el("span", "post-who", ownerName);
+  if (p.target_note) who.title = p.target_note;
+  top.appendChild(who);
   if (p.is_new) top.appendChild(el("span", "badge-new", "NEW"));
   top.appendChild(el("span", "post-time", fmtTime(p.created_at)));
   card.appendChild(top);
 
-  const text = cleanText(p.text);
-  if (text) card.appendChild(el("div", "post-text", text));
+  if (p.text) card.appendChild(el("div", "post-text", p.text));
 
   if (p.images && p.images.length) {
-    const grid = el("div", "pics" + (p.images.length === 1 ? " single" : ""));
-    p.images.forEach((im) => {
-      const box = el("div", "pic");
-      const img = document.createElement("img");
-      img.src = im.url;
+    var grid = el("div", "pics" + (p.images.length === 1 ? " single" : ""));
+    p.images.forEach(function (im) {
+      var box = el("div", "pic");
+      var img = document.createElement("img");
+      img.src = im.thumb || im.url;
       img.loading = "lazy";
-      img.alt = "";
-      img.onerror = () => box.remove();
+      img.onerror = function () { box.remove(); };
       box.appendChild(img);
       if (im.is_video) {
-        const play = el("div", "play");
-        play.innerHTML =
-          '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+        var play = el("div", "play");
+        play.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
         box.appendChild(play);
       }
-      box.addEventListener("click", () => openLightbox(im.url));
+      box.addEventListener("click", function () { openLightbox(im.url); });
       grid.appendChild(box);
     });
     card.appendChild(grid);
   }
 
-  if (p.repost) {
-    const rp = el("div", "repost");
+  if (p.repost && p.repost.text) {
+    var rp = el("div", "repost");
     if (p.repost.name) rp.appendChild(el("div", "who", p.repost.name));
-    rp.appendChild(el("div", null, cleanText(p.repost.text)));
+    rp.appendChild(el("div", null, p.repost.text));
     card.appendChild(rp);
   }
 
-  const cmtList = p.comments || [];
-  const cmtTotal = p.comment_count || cmtList.length;
-  if (cmtTotal > 0) {
-    const hasBody = cmtList.length > 0;
-    const btn = el("button", "cmt-toggle",
-      hasBody ? `查看 ${cmtList.length} 条评论` : `查看 ${cmtTotal} 条评论（在原动态里）`);
-    const box = el("div", "comments");
-    cmtList.forEach((c) => {
-      const line = el("div", "comment");
-      const b = el("b", null, c.name + "：");
-      line.appendChild(b);
-      line.appendChild(document.createTextNode(cleanText(c.text)));
-      box.appendChild(line);
-    });
-    btn.addEventListener("click", () => {
-      // 列表接口没带评论内容时，直接去原动态看，别让按钮点了没反应
-      if (!hasBody) {
-        if (p.url) window.open(p.url, "_blank");
-        return;
+  /* ----- 评论：全部在本地展开 ----- */
+  var cmtTotal = p.comment_count || (p.comments ? p.comments.length : 0);
+  var cmtList = (p.comments || []).slice(0);
+  var cmtBox = el("div", "comments");
+  var cmtOpen = false;
+  var loading = false;
+  var loadedAll = !!p.comments_full;
+  var pos = 0;
+
+  function paintComments(list, append) {
+    if (!append) cmtBox.innerHTML = "";
+    list.forEach(function (c) {
+      var line = el("div", "comment" + (c.depth ? " reply" : ""));
+      if (c.depth) {
+        var arrow = el("span", "cmt-arrow", "↳");
+        line.appendChild(arrow);
       }
-      box.classList.toggle("open");
-      btn.textContent = box.classList.contains("open")
-        ? "收起评论"
-        : `查看 ${cmtList.length} 条评论`;
+      line.appendChild(el("b", null, c.name || "好友"));
+      line.appendChild(document.createTextNode("：" + (c.text || "")));
+      if (c.at) line.appendChild(el("time", "cmt-time", fmtAgo(c.at)));
+      cmtBox.appendChild(line);
     });
-    card.appendChild(btn);
-    card.appendChild(box);
   }
 
-  const foot = el("div", "post-foot");
-  if (p.like_count) foot.appendChild(el("span", "foot-stat", `赞 ${p.like_count}`));
-  if (p.forward_count) foot.appendChild(el("span", "foot-stat", `转发 ${p.forward_count}`));
-  if (p.source === "demo") foot.appendChild(el("span", "foot-stat", "示例"));
-  const link = document.createElement("a");
-  link.href = p.url || "#";
-  link.target = "_blank";
-  link.rel = "noopener";
-  link.textContent = "打开原动态 ↗";
-  foot.appendChild(link);
+  var btn = el("button", "cmt-toggle");
+  function label() {
+    if (cmtOpen) return "收起评论";
+    if (!cmtList.length) return cmtTotal ? "查看 " + cmtTotal + " 条评论" : "查看评论";
+    if (cmtTotal > cmtList.length) return "查看全部 " + cmtTotal + " 条评论";
+    return "查看 " + cmtList.length + " 条评论";
+  }
+
+  paintComments(cmtList, false);
+  btn.textContent = label();
+
+  function moreBtn() {
+    var old = cmtBox.querySelector(".cmt-more");
+    if (old) old.remove();
+    if (loadedAll || cmtList.length >= cmtTotal) return;
+    var b = el("button", "btn tiny cmt-more", "加载更多评论");
+    b.addEventListener("click", function () {
+      b.disabled = true;
+      b.textContent = "加载中…";
+      loadComments(true);
+    });
+    cmtBox.appendChild(b);
+  }
+
+  function loadComments(append) {
+    if (loading) return;
+    loading = true;
+    if (!append) {
+      btn.textContent = "正在拉取评论…";
+    }
+    api("/api/comments", "POST", {
+      qq: p.target_qq || "",
+      tid: p.id,
+      pos: append ? cmtList.length : 0,
+      num: 50
+    }).then(function (res) {
+      loading = false;
+      var list = res.comments || [];
+      if (list.length) {
+        if (append) {
+          cmtList = cmtList.concat(list);
+          paintComments(list, true);
+        } else {
+          cmtList = list;
+          paintComments(list, false);
+        }
+        cmtTotal = Math.max(cmtTotal, res.total || 0, cmtList.length);
+        loadedAll = !res.has_more;
+        cmtBox.classList.add("open");
+        cmtOpen = true;
+        btn.textContent = label();
+        moreBtn();
+      } else if (res.ok && !res.has_more) {
+        // 接口明确回了「没有更多」，这才是真的没评论
+        cmtBox.innerHTML = "";
+        cmtBox.appendChild(el("div", "comment-empty", "这条还没有评论"));
+        cmtBox.classList.add("open");
+        cmtOpen = true;
+        btn.textContent = "收起评论";
+      } else {
+        fallback("接口没给出评论内容");
+      }
+    }).catch(function (e) {
+      loading = false;
+      fallback(e.message);
+    });
+  }
+
+  function fallback(reason) {
+    cmtBox.innerHTML = "";
+    var tip = el("div", "comment-empty", "没拉到评论：" + (reason || "未知原因"));
+    var retry = el("a", null, "重试");
+    retry.href = "javascript:void(0)";
+    retry.addEventListener("click", function (e) {
+      e.preventDefault();
+      cmtBox.innerHTML = "";
+      loadComments(false);
+    });
+    tip.appendChild(document.createTextNode(" "));
+    tip.appendChild(retry);
+    var open = el("a", null, "在网页里看");
+    open.href = "javascript:void(0)";
+    open.style.marginLeft = "10px";
+    open.addEventListener("click", function (e) {
+      e.preventDefault();
+      window.open(p.url, "_blank");
+    });
+    tip.appendChild(open);
+    cmtBox.appendChild(tip);
+    cmtBox.classList.add("open");
+    cmtOpen = true;
+    btn.textContent = "收起评论";
+  }
+
+  btn.addEventListener("click", function () {
+    cmtOpen = !cmtOpen;
+    cmtBox.classList.toggle("open", cmtOpen);
+    btn.textContent = label();
+    if (!cmtOpen || loadedAll) return;
+    if (cmtList.length >= cmtTotal && cmtTotal > 0) return;
+    loadComments(false);
+  });
+
+  card.appendChild(btn);
+  card.appendChild(cmtBox);
+
+  var foot = el("div", "post-foot");
+  if (p.like_count) foot.appendChild(el("span", "foot-stat", "赞 " + p.like_count));
+  if (p.forward_count) foot.appendChild(el("span", "foot-stat", "转发 " + p.forward_count));
+  var openLink = el("a", null, "打开原动态 ↗");
+  openLink.href = p.url;
+  openLink.target = "_blank";
+  openLink.rel = "noreferrer";
+  foot.appendChild(openLink);
   card.appendChild(foot);
 
   return card;
 }
 
-function renderPosts(posts, demo) {
-  const list = $("postList");
+function renderPosts(posts) {
+  state.posts = posts || [];
+  var list = $("postList");
   list.innerHTML = "";
 
-  const meta = state.meta || {};
-  const newCount = posts.filter((p) => p.is_new).length;
-  $("footStat").textContent = demo ? "预览模式" : `已缓存 ${posts.length} 条`;
-  const sub = $("feedSub");
-  if (!posts.length) {
-    sub.textContent = demo ? "还没有真实数据" : "还没有抓到动态";
-  } else {
-    sub.textContent = demo
-      ? `示例数据 · ${posts.length} 条`
-      : `共 ${posts.length} 条${newCount ? ` · ${newCount} 条未读` : " · 全部已读"}`;
-  }
+  $("footStat").textContent = state.posts.length ? "已存 " + state.posts.length + " 条" : "";
+  paintNextCheck();
 
-  if (!posts.length) {
-    const box = el("div", "empty");
-    const icon = el("div", "icon");
-    icon.innerHTML =
-      '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h8M8 16h5"/></svg>';
+  if (!state.posts.length) {
+    var box = el("div", "empty");
+    var icon = el("div", "icon");
+    icon.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h8M8 16h5"/></svg>';
     box.appendChild(icon);
     box.appendChild(el("h3", null, "还没有内容"));
-    box.appendChild(
-      el("p", null, "填好 Cookie 之后点「立即检查」，第一次会把已有的说说读进来做基线，之后新增的才会提醒你。")
-    );
+    box.appendChild(el("p", null, "点右上角「立即检查」读一次。第一次会把已有的说说读进来做基线，之后新增的才会提醒你。"));
     list.appendChild(box);
     return;
   }
 
-  posts.forEach((p) => list.appendChild(buildPost(p)));
+  state.posts.forEach(function (p) { list.appendChild(buildPost(p)); });
 }
 
-/* ---------------- 数据加载 ---------------- */
-async function api(path, opts) {
-  const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts));
-  let data = {};
-  try {
-    data = await res.json();
-  } catch (e) {}
-  if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
-  return data;
-}
+function paintNextCheck() {
+  var sub = $("feedSub");
+  if (!sub) return;
+  var posts = state.posts || [];
+  var newCount = posts.filter(function (p) { return p.is_new; }).length;
+  var targets = state.targets.length;
 
-async function loadStatus() {
-  const data = await api("/api/status");
-  state.config = data.config;
-  state.meta = data.meta;
-  state.demo = data.demo;
-  state.nextCheckIn = data.next_check_in;
-  renderState();
-  renderTarget();
-  renderChips();
-  renderLogs(data.logs);
-}
-
-async function loadPosts(notify = true) {
-  const data = await api("/api/posts");
-  const posts = data.posts || [];
-
-  if (notify && !state.firstLoad && !data.demo) {
-    const fresh = posts.filter((p) => !state.knownIds.has(p.id));
-    if (fresh.length) {
-      fresh.slice(0, 3).forEach((p) => browserNotify(p));
-      if (fresh.length > 3) toast(`有 ${fresh.length} 条新动态`);
-    }
+  var left = state.nextCheckIn;
+  if (left != null && state.statusAt) {
+    left = left - Math.floor((Date.now() - state.statusAt) / 1000);
   }
 
-  posts.forEach((p) => state.knownIds.add(p.id));
-  state.firstLoad = false;
-  renderPosts(posts, data.demo);
-  return posts;
+  var head;
+  if (!posts.length) head = "还没有抓到动态";
+  else head = "共 " + posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读");
+  if (targets) head += " · " + targets + " 个对象";
+  sub.textContent = head + " · " + fmtLeft(left);
 }
 
-async function refresh(notify = true) {
-  try {
-    await loadStatus();
-    await loadPosts(notify);
-  } catch (e) {
-    console.error(e);
-  }
-}
+setInterval(paintNextCheck, 1000);
 
-/* ---------------- 浏览器通知 ---------------- */
-function browserNotify(p) {
-  if (!(state.config || {}).notify_browser) return;
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  const body = cleanText(p.text).slice(0, 80) || "发了一条新动态";
-  const n = new Notification(`${(state.config || {}).nickname || "QQ 空间"} 有新动态`, {
-    body,
-    tag: p.id,
-    silent: false,
-  });
-  n.onclick = () => {
-    window.focus();
-    if (p.url) window.open(p.url, "_blank");
-  };
-}
-
-async function askNotify() {
-  if (!("Notification" in window)) return;
-  if (Notification.permission === "default") {
-    try {
-      await Notification.requestPermission();
-    } catch (e) {}
-  }
-}
-
-/* ---------------- 操作 ---------------- */
-async function saveTarget() {
-  const btn = $("saveTargetBtn");
-  const qq = $("targetQQ").value.trim();
-  const interval = parseInt($("interval").value, 10) || 30;
-  if (!/^\d{5,12}$/.test(qq)) return toast("QQ 号看起来不对，应该是 5-12 位数字", "bad");
-
-  btn.disabled = true;
-  try {
-    await api("/api/config", { method: "POST", body: JSON.stringify({ target_qq: qq, interval_minutes: interval }) });
-    toast("监控对象已更新", "ok");
-    await refresh(false);
-  } catch (e) {
-    toast(e.message, "bad");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function saveCookie() {
-  const raw = $("cookieInput").value.trim();
-  if (!raw) return toast("请先粘贴 Cookie", "bad");
-  const btn = $("saveCookieBtn");
-  btn.disabled = true;
-
-  try {
-    await api("/api/config", { method: "POST", body: JSON.stringify({ cookie: raw }) });
-    $("cookieInput").value = "";
-    toast("已保存，正在读取空间…", "ok");
-    await askNotify();
-    await refresh(false);
-    setTimeout(() => runCheck(true), 600);
-  } catch (e) {
-    toast(e.message, "bad");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function savePush() {
-  const url = $("webhookInput").value.trim();
-  try {
-    await api("/api/config", { method: "POST", body: JSON.stringify({ webhook_url: url }) });
-    toast(url ? "推送地址已保存" : "已清空推送地址", "ok");
-    await loadStatus();
-  } catch (e) {
-    toast(e.message, "bad");
-  }
-}
-
-async function runCheck(silent = false) {
-  if (state.checking) return;
-  state.checking = true;
-  const btn = $("checkBtn");
-  btn.disabled = true;
-  $("progress").style.display = "block";
-  if (!silent) toast("正在检查…");
-
-  try {
-    const res = await api("/api/check", { method: "POST" });
-    if (!res.ok) {
-      toast(res.error || "检查失败", "bad");
-    } else if (res.baseline) {
-      toast(`已建立基线，读到 ${res.count} 条历史动态`, "ok");
-    } else if (res.new_count) {
-      toast(`发现 ${res.new_count} 条新动态`, "ok");
-    } else {
-      if (!silent) toast("检查完成，没有新动态");
-    }
-    await refresh(false);
-    if (res.new_count) await loadPosts(true);
-  } catch (e) {
-    toast(e.message, "bad");
-  } finally {
-    state.checking = false;
-    btn.disabled = false;
-    $("progress").style.display = "none";
-  }
-}
-
-async function testPush() {
-  const btn = $("testPushBtn");
-  btn.disabled = true;
-  try {
-    const res = await api("/api/push-test", { method: "POST" });
-    toast(res.ok ? `已发送（${res.channel}），去手机上看看` : `失败：${res.info}`, res.ok ? "ok" : "bad");
-    await loadStatus();
-  } catch (e) {
-    toast(e.message, "bad");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function markRead() {
-  await api("/api/posts/read", { method: "POST" });
-  await loadPosts(false);
-  toast("已全部标记为已读");
-}
-
-function exportMd() {
-  const cfg = state.config || {};
-  const cards = document.querySelectorAll("#postList .post");
-  if (!cards.length) return toast("还没有内容可以导出", "bad");
-
-  let md = `# ${cfg.nickname || cfg.target_qq} 的空间动态\n\n`;
-  md += `> 导出时间：${new Date().toLocaleString("zh-CN")}\n\n`;
-
-  document.querySelectorAll("#postList .post").forEach((card) => {
-    const time = card.querySelector(".post-time")?.textContent || "";
-    const text = card.querySelector(".post-text")?.textContent || "";
-    md += `## ${time}\n\n${text}\n\n`;
-    const imgs = card.querySelectorAll(".pics img");
-    imgs.forEach((im) => (md += `![](${im.src})\n`));
-    if (imgs.length) md += "\n";
-    card.querySelectorAll(".comment").forEach((c) => (md += `- ${c.textContent}\n`));
-    md += "\n---\n\n";
-  });
-
-  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `qzone-${cfg.target_qq}-${new Date().toISOString().slice(0, 10)}.md`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  toast("已导出 Markdown", "ok");
-}
-
-/* ---------------- lightbox ---------------- */
 function openLightbox(src) {
   $("lightboxImg").src = src;
   $("lightbox").classList.add("show");
 }
 
-/* ---------------- 绑定 ---------------- */
-function bind() {
-  $("saveTargetBtn").addEventListener("click", saveTarget);
-  $("saveCookieBtn").addEventListener("click", saveCookie);
-  $("savePushBtn").addEventListener("click", savePush);
-  $("testPushBtn").addEventListener("click", testPush);
-  $("checkBtn").addEventListener("click", () => runCheck(false));
-  $("readBtn").addEventListener("click", markRead);
-  $("exportBtn").addEventListener("click", exportMd);
-  $("refreshLogsBtn").addEventListener("click", () => loadStatus().then(() => toast("已刷新")));
+/* ---------------- 动作 ---------------- */
+var lastPostsSig = "";
 
-  $("cookieHelpBtn").addEventListener("click", () => $("cookieModal").classList.add("show"));
-  $("closeModal").addEventListener("click", () => $("cookieModal").classList.remove("show"));
-  $("cookieModal").addEventListener("click", (e) => {
-    if (e.target.id === "cookieModal") $("cookieModal").classList.remove("show");
+function refresh(silent, force) {
+  return api("/api/status").then(function (st) {
+    applyStatus(st);
+    return loadPosts(force);
+  }).catch(function (e) {
+    if (!silent) toast(e.message, "bad");
   });
+}
 
-  $("notifyToggle").addEventListener("change", async (e) => {
-    await api("/api/config", { method: "POST", body: JSON.stringify({ notify_browser: e.target.checked }) });
-    if (e.target.checked) await askNotify();
-    await loadStatus();
-  });
-
-  $("pauseToggle").addEventListener("change", async (e) => {
-    await api("/api/config", { method: "POST", body: JSON.stringify({ paused: e.target.checked }) });
-    toast(e.target.checked ? "已暂停自动检查" : "已恢复监控");
-    await loadStatus();
-  });
-
-  $("lightbox").addEventListener("click", () => $("lightbox").classList.remove("show"));
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      $("lightbox").classList.remove("show");
-      $("cookieModal").classList.remove("show");
+function loadPosts(force) {
+  var q = state.filter ? "?qq=" + encodeURIComponent(state.filter) : "";
+  return api("/api/posts" + q).then(function (ps) {
+    var list = ps.posts || [];
+    var parts = [];
+    for (var i = 0; i < list.length; i++) {
+      parts.push(list[i].id + ":" + (list[i].is_new ? 1 : 0) + ":" + (list[i].comment_count || 0));
+    }
+    var sig = (state.filter || "") + "|" + parts.join("|");
+    if (force || sig !== lastPostsSig) {
+      lastPostsSig = sig;
+      renderPosts(list);
     }
   });
 }
 
-async function boot() {
+var checking = false;
+
+function doCheck(silent) {
+  if (checking) return Promise.resolve();
+  checking = true;
+  var btn = $("checkBtn");
+  if (!silent) {
+    btn.disabled = true;
+    $("progress").style.display = "block";
+  }
+  return api("/api/check", "POST", {}).then(function (res) {
+    if (!silent) {
+      var okN = (res.targets || []).filter(function (t) { return t.ok; }).length;
+      if (res.new_count) toast("发现 " + res.new_count + " 条新动态", "ok");
+      else if (res.ok) toast("检查完了，没有新动态");
+      else toast("检查失败：" + (res.error || ""), "bad");
+    }
+    return refresh(true, true);
+  }).catch(function (e) {
+    if (!silent) toast(e.message, "bad");
+  }).then(function () {
+    checking = false;
+    if (!silent) {
+      btn.disabled = false;
+      $("progress").style.display = "none";
+    }
+  });
+}
+
+function addAccount() {
+  var cookie = $("cookieInput").value.trim();
+  var label = $("accountLabel").value.trim();
+  if (!cookie) { toast("先粘贴 Cookie", "bad"); return; }
+  var btn = $("saveCookieBtn");
+  btn.disabled = true;
+  api("/api/accounts", "POST", { cookie: cookie, label: label }).then(function (res) {
+    $("cookieInput").value = "";
+    $("accountLabel").value = "";
+    toast("已添加账号「" + res.account.label + "」", "ok");
+    return refresh(true);
+  }).catch(function (e) {
+    toast(e.message, "bad");
+  }).then(function () { btn.disabled = false; });
+}
+
+function addTarget() {
+  var qq = $("targetQQ").value.trim();
+  if (!/^\d{5,12}$/.test(qq)) { toast("QQ 号只能是 5-12 位数字", "bad"); return; }
+  var btn = $("addTargetBtn");
+  btn.disabled = true;
+  api("/api/targets", "POST", {
+    qq: qq,
+    account_id: $("targetAccount").value || "",
+    note: $("targetNote").value.trim()
+  }).then(function () {
+    $("targetQQ").value = "";
+    $("targetNote").value = "";
+    toast("已添加，正在读 TA 的动态", "ok");
+    return refresh(true, true).then(function () { return doCheck(true); });
+  }).catch(function (e) {
+    toast(e.message, "bad");
+  }).then(function () { btn.disabled = false; });
+}
+
+function saveSettings() {
+  var v = parseInt($("interval").value, 10) || 30;
+  if (v < 5) v = 5;
+  api("/api/config", "POST", {
+    interval_minutes: v,
+    auto_fallback: $("fallbackToggle").checked,
+    notify_browser: $("notifyToggle").checked,
+    paused: $("pauseToggle").checked
+  }).then(function () {
+    toast("设置已保存", "ok");
+    return refresh(true);
+  }).catch(function (e) { toast(e.message, "bad"); });
+}
+
+function savePush() {
+  var url = $("webhookInput").value.trim();
+  api("/api/config", "POST", { webhook_url: url }).then(function () {
+    toast(url ? "推送地址已保存" : "已清空推送地址", "ok");
+    return refresh(true);
+  }).catch(function (e) { toast(e.message, "bad"); });
+}
+
+function exportMarkdown() {
+  if (!state.posts.length) { toast("还没有内容可以导出", "bad"); return; }
+  var md = "# 空间动态导出\n\n";
+  state.posts.forEach(function (p) {
+    md += "## " + (p.target_nickname || p.target_qq) + " · " + fmtTime(p.created_at) + "\n\n";
+    md += (p.text || "") + "\n\n";
+    if (p.images && p.images.length) {
+      p.images.forEach(function (im) { md += "![](" + im.url + ")\n"; });
+      md += "\n";
+    }
+    (p.comments || []).forEach(function (c) {
+      md += (c.depth ? "  - " : "- ") + c.name + "：" + c.text + "\n";
+    });
+    md += "\n[" + "原动态" + "](" + p.url + ")\n\n---\n\n";
+  });
+  var blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "qzone-export.md";
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+}
+
+/* ---------------- 绑定 ---------------- */
+function bind() {
+  $("saveCookieBtn").addEventListener("click", addAccount);
+  $("addTargetBtn").addEventListener("click", addTarget);
+  $("saveIntervalBtn").addEventListener("click", saveSettings);
+  $("savePushBtn").addEventListener("click", savePush);
+  $("checkBtn").addEventListener("click", function () { doCheck(false); });
+  $("readBtn").addEventListener("click", function () {
+    api("/api/posts/read", "POST", { qq: state.filter }).then(function () {
+      toast("已标为已读");
+      return refresh(true, true);
+    }).catch(function (e) { toast(e.message, "bad"); });
+  });
+  $("exportBtn").addEventListener("click", exportMarkdown);
+  $("refreshLogsBtn").addEventListener("click", function () {
+    refresh(true).then(function () { toast("已刷新"); });
+  });
+  $("testPushBtn").addEventListener("click", function () {
+    api("/api/push-test", "POST", {}).then(function (res) {
+      toast("推送成功（" + res.channel + "）", "ok");
+    }).catch(function (e) { toast(e.message, "bad"); });
+  });
+
+  $("filterTarget").addEventListener("change", function (e) {
+    state.filter = e.target.value;
+    lastPostsSig = "";
+    loadPosts(true);
+  });
+
+  $("targetQQ").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); addTarget(); }
+  });
+
+  $("cookieHelpBtn").addEventListener("click", function () {
+    $("cookieModal").classList.add("show");
+  });
+  $("closeModal").addEventListener("click", function () {
+    $("cookieModal").classList.remove("show");
+  });
+  $("closeProbe").addEventListener("click", function () {
+    $("probeModal").classList.remove("show");
+  });
+
+  $("lightbox").addEventListener("click", function () {
+    $("lightbox").classList.remove("show");
+  });
+
+  // 开关即时生效，不用再点保存
+  ["fallbackToggle", "notifyToggle", "pauseToggle"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      api("/api/config", "POST", {
+        auto_fallback: $("fallbackToggle").checked,
+        notify_browser: $("notifyToggle").checked,
+        paused: $("pauseToggle").checked
+      }).then(function () { return refresh(true); })
+        .catch(function (e) { toast(e.message, "bad"); });
+    });
+  });
+}
+
+/* ---------------- 启动 ---------------- */
+function boot() {
   bind();
-  await refresh(false);
-  state.pollTimer = setInterval(() => refresh(true), 20000);
+  refresh(true, true);
+  setInterval(function () { refresh(true); }, 15000);
 }
 
 boot();

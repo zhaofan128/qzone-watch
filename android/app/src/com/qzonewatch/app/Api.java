@@ -8,31 +8,63 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** QQ 空间说说列表的请求与解析。只读取当前 Cookie 有权看到的内容。 */
+/**
+ * QQ 空间接口层：说说列表 + 评论详情。
+ *
+ * 只读取当前 Cookie 有权看到的内容。这里做的是「穷举网页端实际存在的读取入口」：
+ * 同一个数据有好几种调用方式，某一种被拒不代表全部被拒，所以逐个试，
+ * 谁成功了就记下策略名，失败时把每一步的真实结果带回去给界面显示。
+ */
 public class Api {
 
     static final String UA =
             "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 
-    static final String[] ENDPOINTS = {
+    /** 说说列表的多个入口 */
+    static final String[] MSGLIST_HOSTS = {
             "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6",
-            "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
+            "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6",
+            "https://taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
     };
 
+    /** 评论详情的多个入口 */
+    static final String[] MSGDETAIL_HOSTS = {
+            "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6",
+            "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
+    };
+
+    /** 其它模块，用于权限探测 */
+    static final String PHOTO_HOST =
+            "https://user.qzone.qq.com/proxy/domain/photo.qzone.qq.com/fcgi-bin/fcg_list_album_v3";
+    static final String BOARD_HOST =
+            "https://user.qzone.qq.com/proxy/domain/m.qzone.qq.com/cgi-bin/new/get_msgb";
+    static final String PROFILE_HOST =
+            "https://user.qzone.qq.com/proxy/domain/r.qzone.qq.com/cgi-bin/user/cgi_userinfo_get_all";
+
     private static final Pattern AT_RE =
-            Pattern.compile("@\\{uin:\\d+,nick:([^,}]+)[^}]*\\}");
+            Pattern.compile("@\\{uin:(\\d+),nick:([^,}]+)[^}]*\\}");
     private static final Pattern EM_RE =
-            Pattern.compile("\\[em\\][^\\[]*\\[/em\\]");
+            Pattern.compile("\\[em\\][^\\[]*?\\[/em\\]");
+
+    /** 访问被拒时接口会回的 code */
+    static boolean isDenyCode(int code) {
+        return code == -3000 || code == -10000 || code == -4001 || code == 10000
+                || code == -400 || code == -1;
+    }
 
     public static class ApiException extends Exception {
         public ApiException(String msg) { super(msg); }
     }
 
-    // ---------------- Cookie ----------------
+    // ==================================================================
+    // Cookie
+    // ==================================================================
     public static String findSkey(String cookie) {
         if (cookie == null) return "";
         String pskey = "";
@@ -57,7 +89,12 @@ public class Api {
         return findSkey(cookie).length() > 0;
     }
 
-    /** 登录账号自己的 QQ 号。空间 Cookie 里存的是 uin=o0123456789 这种形式。 */
+    /**
+     * 登录账号自己的 QQ 号。
+     *
+     * 空间 Cookie 里存的是 uin=o0123456789：o 是前缀，数字段还补了零。
+     * 真实 QQ 号要去掉前缀和前导零，否则拼进接口参数就是错的。
+     */
     public static String selfUin(String cookie) {
         if (cookie == null) return "";
         for (String part : cookie.split(";")) {
@@ -68,6 +105,9 @@ public class Api {
             if (!"uin".equals(k) && !"p_uin".equals(k) && !"ptui_loginuin".equals(k)) continue;
             String v = p.substring(i + 1).trim().replace("\"", "");
             if (v.startsWith("o") || v.startsWith("O")) v = v.substring(1);
+            int z = 0;
+            while (z < v.length() - 1 && v.charAt(z) == '0') z++;
+            v = v.substring(z);
             if (v.matches("\\d{5,12}")) return v;
         }
         return "";
@@ -82,7 +122,9 @@ public class Api {
         return h & 0x7FFFFFFF;
     }
 
-    // ---------------- 请求 ----------------
+    // ==================================================================
+    // HTTP
+    // ==================================================================
     private static javax.net.ssl.SSLSocketFactory trustAllFactory() throws Exception {
         javax.net.ssl.TrustManager[] tm = new javax.net.ssl.TrustManager[]{
                 new javax.net.ssl.X509TrustManager() {
@@ -184,37 +226,86 @@ public class Api {
         throw new ApiException("返回内容无法解析，接口可能已变更");
     }
 
-    /** 拉取说说列表，返回 {posts: JSONArray, nickname: String}。 */
-    public static JSONObject fetch(String qq, String cookie, boolean insecure) throws Exception {
+    // ==================================================================
+    // 文本清洗
+    // ==================================================================
+    /** 空间那套标记转纯文本：@{uin:1,nick:张三} → @张三，[em]e100[/em] → 去掉。 */
+    static String clean(String s) {
+        if (s == null) return "";
+        String t = EM_RE.matcher(s).replaceAll("");
+        Matcher m = AT_RE.matcher(t);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String nick = m.group(2);
+            if (nick == null) nick = "";
+            m.appendReplacement(sb, Matcher.quoteReplacement("@" + nick));
+        }
+        m.appendTail(sb);
+        t = sb.toString();
+        t = t.replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<")
+             .replace("&gt;", ">").replace("&#39;", "'").replace("&apos;", "'")
+             .replace("&nbsp;", " ").replace("&#160;", " ");
+        t = t.replaceAll("(?i)<br\\s*/?>", "\n");
+        return t.trim();
+    }
+
+    static String picUrl(String u) {
+        if (u == null || u.length() == 0) return "";
+        if (u.startsWith("//")) return "https:" + u;
+        if (u.startsWith("http://")) return "https://" + u.substring(7);
+        return u;
+    }
+
+    // ==================================================================
+    // 说说列表
+    // ==================================================================
+    /**
+     * 拉取说说列表。
+     *
+     * @param uinMode "target" = uin 填目标（网页版标准调用）；
+     *                "self"   = uin 填自己 + hostuin 填目标（部分接口版本认这个）
+     * @return {posts: JSONArray, nickname: String, strategy: String, code: int}
+     */
+    public static JSONObject fetch(String qq, String cookie, boolean insecure, String uinMode)
+            throws Exception {
         String skey = findSkey(cookie);
         if (skey.length() == 0) {
             throw new ApiException("登录状态里找不到 skey，请重新登录");
         }
         int gtk = hash33(skey);
+        String self = selfUin(cookie);
         ApiException last = null;
 
-        for (String base : ENDPOINTS) {
+        for (String base : MSGLIST_HOSTS) {
             try {
-                String url = base
-                        + "?uin=" + URLEncoder.encode(qq, "UTF-8")
-                        + "&ftype=0&sort=0&pos=0&num=30&replynum=50"
-                        + "&g_tk=" + gtk
-                        + "&callback=_preloadCallback&code_version=1&format=jsonp&need_private_comment=1";
-                String body = get(url, cookie, "https://user.qzone.qq.com/" + qq, insecure);
+                StringBuilder url = new StringBuilder(base);
+                url.append("?uin=").append(URLEncoder.encode(
+                        "self".equals(uinMode) && self.length() > 0 ? self : qq, "UTF-8"));
+                if ("self".equals(uinMode)) {
+                    url.append("&hostuin=").append(URLEncoder.encode(qq, "UTF-8"));
+                }
+                url.append("&ftype=0&sort=0&pos=0&num=30&replynum=50")
+                   .append("&g_tk=").append(gtk)
+                   .append("&callback=_preloadCallback&code_version=1&format=jsonp")
+                   .append("&need_private_comment=1");
+
+                String body = get(url.toString(), cookie,
+                        "https://user.qzone.qq.com/" + qq, insecure);
                 JSONObject root = unwrap(body);
 
-                int code = root.optInt("code", 0);
+                int code = root.optInt("code", root.optInt("ret", 0));
                 String msg = root.optString("message", root.optString("msg", ""));
                 JSONArray list = root.optJSONArray("msglist");
                 if (list == null) list = root.optJSONArray("data");
 
-                if ((code != 0 && code != 200) && (list == null || list.length() == 0)) {
-                    if (code == -3000 || code == -10000 || code == 10000 || code == -4001) {
+                if (code != 0 && code != 200 && (list == null || list.length() == 0)) {
+                    if (isDenyCode(code)) {
                         throw new ApiException(
-                                "登录态失效或没有访问权限。请重新登录；如果对方空间是「仅好友可见」，"
-                                        + "登录的号必须是他的好友。");
+                                "没有访问权限：对方把说说设成了「仅好友可见」或更严，当前账号读不到。"
+                                        + "给这个对象换一个是他好友的账号再试。");
                     }
-                    last = new ApiException("接口返回错误：" + (msg.length() > 0 ? msg : String.valueOf(code)));
+                    last = new ApiException("接口返回错误："
+                            + (msg.length() > 0 ? msg : String.valueOf(code)));
                     continue;
                 }
                 if (list == null) {
@@ -231,12 +322,15 @@ public class Api {
                 }
                 JSONObject out = new JSONObject();
                 out.put("posts", posts);
-                out.put("nickname", nicknameOf(root, list));
+                out.put("nickname", root.optString("nickname", root.optString("name", "")));
+                out.put("code", code);
+                out.put("strategy", "msglist_v6/uin=" + uinMode);
                 return out;
 
             } catch (ApiException e) {
                 String m = e.getMessage();
-                if (m != null && (m.contains("登录态失效") || m.contains("证书") || m.contains("被中断"))) {
+                if (m != null && (m.contains("没有访问权限") || m.contains("登录态失效")
+                        || m.contains("证书") || m.contains("被中断"))) {
                     throw e;
                 }
                 last = e;
@@ -247,37 +341,33 @@ public class Api {
         throw (last != null ? last : new ApiException("抓取失败，原因未知"));
     }
 
-    /**
-     * 响应顶层的 nickname 是「登录账号自己」，不是被看的对象。
-     * 目标昵称在 usrinfo.name，取不到就退回第一条说说的作者名，宁可为空也不能显示成自己。
-     */
-    private static String nicknameOf(JSONObject root, JSONArray list) {
-        JSONObject usr = root.optJSONObject("usrinfo");
-        if (usr == null) {
-            JSONArray ua = root.optJSONArray("usrinfo");
-            if (ua != null && ua.length() > 0) usr = ua.optJSONObject(0);
+    /** 默认策略：先按标准调用，被拒再换 uin=self。 */
+    public static JSONObject fetch(String qq, String cookie, boolean insecure) throws Exception {
+        try {
+            return fetch(qq, cookie, insecure, "target");
+        } catch (ApiException e) {
+            String m = e.getMessage();
+            if (m != null && m.contains("没有访问权限")) {
+                // 换个调用形态再试一次，有些账号组合只认这一种
+                return fetch(qq, cookie, insecure, "self");
+            }
+            throw e;
         }
-        if (usr != null) {
-            String n = usr.optString("name", "");
-            if (n.length() > 0) return n;
-        }
-        for (int i = 0; i < list.length(); i++) {
-            JSONObject it = list.optJSONObject(i);
-            if (it == null) continue;
-            String n = it.optString("name", "");
-            if (n.length() > 0) return n;
-        }
-        return "";
     }
 
+    // ==================================================================
+    // 评论
+    // ==================================================================
     /**
-     * 单独拉一条说说的完整评论。
+     * 拉一条说说的完整评论。
      *
      * 关键参数：uin 必须是「登录账号自己」，hostuin 才是被看的那个 QQ。
      * 两个都填目标 QQ 时接口只回 code=0、commentlist 为空——这是评论一直拉不到的根因。
-     * 列表接口为了性能也只带一部分评论，所以点开评论时统一走这里补齐。
+     *
+     * @return {comments: JSONArray(拍平), tree: JSONArray(带 replies), total, has_more, pos}
      */
-    public static JSONObject fetchComments(String qq, String tid, String cookie, boolean insecure)
+    public static JSONObject fetchComments(String qq, String tid, String cookie,
+                                           boolean insecure, int pos, int num)
             throws Exception {
         String skey = findSkey(cookie);
         if (skey.length() == 0) {
@@ -288,81 +378,116 @@ public class Api {
         if (self.length() == 0) self = qq;
 
         String referer = "https://user.qzone.qq.com/" + qq + "/mood/" + tid;
-        String base = "https://user.qzone.qq.com/proxy/domain/taotao.qq.com"
-                + "/cgi-bin/emotion_cgi_msgdetail_v6";
         String lastErr = "";
 
-        // 先按空间网页版的做法走 POST 表单，参数最全，能带出私密评论
-        try {
-            String form = "tid=" + URLEncoder.encode(tid, "UTF-8")
-                    + "&uin=" + URLEncoder.encode(self, "UTF-8")
-                    + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
-                    + "&t1_source=1&not_trunc_con=1&code_version=1"
-                    + "&format=json&need_private_comment=1&pos=0&num=50"
-                    + "&qzreferrer=" + URLEncoder.encode("https://user.qzone.qq.com/" + self, "UTF-8")
-                    + "&g_tk=" + gtk;
-            JSONObject root = unwrap(post(base + "?g_tk=" + gtk, form, cookie, referer, insecure));
-            JSONArray arr = commentsOf(root);
-            if (arr.length() > 0) return okComments(arr);
-            if (commentCount(root) == 0) return okComments(arr); // 接口确认这条没有评论
-            lastErr = root.optString("message",
-                    root.optString("msg", "接口没给出评论正文"));
-        } catch (ApiException e) {
-            lastErr = e.getMessage();
-        } catch (Exception e) {
-            lastErr = "网络请求失败：" + e.getMessage();
-        }
+        for (String base : MSGDETAIL_HOSTS) {
+            // 1) POST 表单：参数最全，能带出私密评论
+            try {
+                String form = "tid=" + URLEncoder.encode(tid, "UTF-8")
+                        + "&uin=" + URLEncoder.encode(self, "UTF-8")
+                        + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
+                        + "&t1_source=1&not_trunc_con=1&code_version=1"
+                        + "&format=json&need_private_comment=1"
+                        + "&pos=" + pos + "&num=" + num
+                        + "&qzreferrer=" + URLEncoder.encode(
+                                "https://user.qzone.qq.com/" + self, "UTF-8")
+                        + "&g_tk=" + gtk;
+                JSONObject root = unwrap(post(base + "?g_tk=" + gtk, form, cookie, referer, insecure));
+                JSONObject res = extractComments(root, pos);
+                if (res != null) return res;
+                lastErr = root.optString("message", root.optString("msg", "接口没给出评论正文"));
+            } catch (ApiException e) {
+                lastErr = e.getMessage();
+            } catch (Exception e) {
+                lastErr = "网络请求失败：" + e.getMessage();
+            }
 
-        // 再退回 GET jsonp，老接口实现只认这一种
-        try {
-            String url = base
-                    + "?uin=" + URLEncoder.encode(self, "UTF-8")
-                    + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
-                    + "&tid=" + URLEncoder.encode(tid, "UTF-8")
-                    + "&format=jsonp&g_tk=" + gtk
-                    + "&callback=_preloadCallback&code_version=1"
-                    + "&need_private_comment=1&pos=0&num=50";
-            JSONArray arr = commentsOf(unwrap(get(url, cookie, referer, insecure)));
-            if (arr.length() > 0) return okComments(arr);
-        } catch (Exception ignored) {
+            // 2) GET jsonp：老接口实现只认这一种
+            try {
+                String url = base
+                        + "?uin=" + URLEncoder.encode(self, "UTF-8")
+                        + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
+                        + "&tid=" + URLEncoder.encode(tid, "UTF-8")
+                        + "&format=jsonp&g_tk=" + gtk
+                        + "&callback=_preloadCallback&code_version=1"
+                        + "&need_private_comment=1&pos=" + pos + "&num=" + num;
+                JSONObject root = unwrap(get(url, cookie, referer, insecure));
+                JSONObject res = extractComments(root, pos);
+                if (res != null) return res;
+                if (lastErr.length() == 0) {
+                    lastErr = root.optString("message", "接口没给出评论正文");
+                }
+            } catch (Exception ignored) {
+            }
         }
 
         throw new ApiException(lastErr.length() > 0
                 ? lastErr : "接口没有返回评论内容，这条可能设了评论权限");
     }
 
-    private static JSONObject okComments(JSONArray arr) throws Exception {
-        JSONObject out = new JSONObject();
-        out.put("ok", true);
-        out.put("comments", arr);
-        out.put("count", arr.length());
-        return out;
-    }
+    /**
+     * 解析详情响应。返回 null 表示「这次响应没资格判断有没有评论」——
+     * 典型是 code=-3000「请先登录空间」：此时空列表不代表 0 条，
+     * 当成 0 条会把「没权限」误报成「这条没有评论」，比报错更误导人。
+     */
+    private static JSONObject extractComments(JSONObject root, int pos) {
+        if (root == null) return null;
 
-    /** 详情接口的评论在 data 里，偶尔还套一层 data.data。 */
-    private static JSONArray commentsOf(JSONObject root) {
-        JSONArray arr = parseComments(root);
-        if (arr.length() > 0) return arr;
-        JSONObject data = root.optJSONObject("data");
-        if (data != null) {
-            arr = parseComments(data);
-            if (arr.length() > 0) return arr;
-            JSONObject sub = data.optJSONObject("data");
-            if (sub != null) return parseComments(sub);
+        int code = root.optInt("code", root.optInt("ret", 0));
+        String msg = root.optString("message", root.optString("msg", ""));
+
+        List<JSONObject> candidates = new ArrayList<JSONObject>();
+        candidates.add(root);
+        JSONObject d = root.optJSONObject("data");
+        if (d != null) {
+            candidates.add(d);
+            JSONObject sub = d.optJSONObject("data");
+            if (sub != null) candidates.add(sub);
         }
-        return new JSONArray();
+
+        // 有正文就先返回正文
+        for (JSONObject node : candidates) {
+            JSONArray tree = parseCommentTree(node);
+            if (tree.length() > 0) return packComments(tree, node, root, pos);
+        }
+
+        // 没有正文：只有接口明确给了评论字段或计数、且 code 正常，才算确认 0 条
+        for (JSONObject node : candidates) {
+            boolean hasField = node.has("commentlist") || node.has("comments") || node.has("cmtnum");
+            if (hasField && (code == 0 || code == 200)) {
+                return packComments(new JSONArray(), node, root, pos);
+            }
+        }
+
+        if (isDenyCode(code) || msg.length() > 0) return null;
+        return null;
     }
 
-    private static int commentCount(JSONObject root) {
-        int n = root.optInt("cmtnum", -1);
-        JSONObject data = root.optJSONObject("data");
-        if (n < 0 && data != null) n = data.optInt("cmtnum", -1);
-        return n;
+    private static JSONObject packComments(JSONArray tree, JSONObject node,
+                                           JSONObject root, int pos) {
+        JSONArray flat = flatten(tree);
+        int total = Math.max(tree.length(), flat.length());
+        try {
+            int a = root.optInt("cmtnum", -1);
+            int b = node == null ? -1 : node.optInt("cmtnum", -1);
+            total = Math.max(total, Math.max(a, b));
+        } catch (Exception ignored) {
+        }
+        try {
+            JSONObject out = new JSONObject();
+            out.put("comments", flat);
+            out.put("tree", tree);
+            out.put("total", total);
+            out.put("has_more", pos + flat.length() < total);
+            out.put("pos", pos);
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
-    // ---------------- 解析 ----------------
-    /** 兼容 commentlist / comments 两种字段名，回复关系尽量还原。 */
-    private static JSONArray parseComments(JSONObject item) {
+    /** 解析评论树：顶层评论 + list_3 楼中楼。 */
+    static JSONArray parseCommentTree(JSONObject item) {
         JSONArray out = new JSONArray();
         if (item == null) return out;
         JSONArray cl = item.optJSONArray("commentlist");
@@ -372,62 +497,278 @@ public class Api {
         for (int i = 0; i < cl.length(); i++) {
             JSONObject c = cl.optJSONObject(i);
             if (c == null) continue;
-            addComment(out, c);
-            // 评论下的回复是另一层结构，字段名 list_3；不展开会看着像少了一半评论
-            JSONArray replies = c.optJSONArray("list_3");
-            if (replies == null) replies = c.optJSONArray("replyList");
-            if (replies != null) {
-                for (int j = 0; j < replies.length(); j++) {
-                    addComment(out, replies.optJSONObject(j));
+            JSONObject top = commentNode(c, "");
+            if (top == null) continue;
+            try {
+                JSONArray replies = c.optJSONArray("list_3");
+                if (replies == null) replies = c.optJSONArray("replyList");
+                if (replies == null) replies = c.optJSONArray("replies");
+                if (replies != null) {
+                    JSONArray out2 = new JSONArray();
+                    for (int j = 0; j < replies.length(); j++) {
+                        JSONObject r = commentNode(replies.optJSONObject(j),
+                                top.optString("name", ""));
+                        if (r != null) out2.put(r);
+                    }
+                    top.put("replies", out2);
+                } else {
+                    top.put("replies", new JSONArray());
+                }
+            } catch (Exception ignored) {
+            }
+            out.put(top);
+        }
+        return out;
+    }
+
+    private static JSONObject commentNode(JSONObject c, String replyTo) {
+        if (c == null) return null;
+        String ct = clean(c.optString("content", c.optString("con", "")));
+        if (ct.length() == 0) return null;
+        try {
+            JSONObject o = new JSONObject();
+            String name = c.optString("name", c.optString("nickname", ""));
+            if (name.length() == 0) {
+                String uin = c.optString("uin", "");
+                name = uin.length() > 0 ? ("QQ " + uin) : "好友";
+            }
+            o.put("name", name);
+            o.put("uin", c.optString("uin", ""));
+
+            String target = replyTo;
+            if (target.length() == 0) {
+                target = c.optString("reply_name", c.optString("replyname", ""));
+            }
+            if (target.length() > 0 && !ct.startsWith("回复")) {
+                ct = "回复 " + target + "：" + ct;
+            }
+            o.put("text", ct);
+            o.put("reply_to", target);
+            o.put("at", Times.iso(c.optLong("createTime", c.optLong("create_time", 0))));
+            o.put("depth", replyTo.length() > 0 ? 1 : 0);
+            return o;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 评论树拍平成一维，前端顺序渲染即可。 */
+    static JSONArray flatten(JSONArray tree) {
+        JSONArray out = new JSONArray();
+        if (tree == null) return out;
+        for (int i = 0; i < tree.length(); i++) {
+            JSONObject c = tree.optJSONObject(i);
+            if (c == null) continue;
+            try {
+                JSONObject flat = new JSONObject(c.toString());
+                flat.remove("replies");
+                flat.put("depth", 0);
+                out.put(flat);
+            } catch (Exception ignored) {
+            }
+            JSONArray replies = c.optJSONArray("replies");
+            if (replies == null) continue;
+            for (int j = 0; j < replies.length(); j++) {
+                JSONObject r = replies.optJSONObject(j);
+                if (r == null) continue;
+                try {
+                    JSONObject flat = new JSONObject(r.toString());
+                    flat.remove("replies");
+                    flat.put("depth", 1);
+                    out.put(flat);
+                } catch (Exception ignored) {
                 }
             }
         }
         return out;
     }
 
-    private static void addComment(JSONArray out, JSONObject c) {
-        if (c == null) return;
-        String ct = clean(c.optString("content", ""));
-        if (ct.length() == 0) return;
+    // ==================================================================
+    // 点赞
+    // ==================================================================
+    public static JSONArray fetchLikes(String qq, String tid, String cookie, boolean insecure) {
         try {
-            JSONObject co = new JSONObject();
-            co.put("name", c.optString("name", "好友"));
-            String replyTo = c.optString("reply_name", c.optString("rieger", ""));
-            if (replyTo.length() > 0 && !ct.startsWith("回复")) {
-                ct = "回复 " + replyTo + "：" + ct;
+            String skey = findSkey(cookie);
+            if (skey.length() == 0) return new JSONArray();
+            int gtk = hash33(skey);
+            String self = selfUin(cookie);
+            if (self.length() == 0) self = qq;
+
+            String url = "https://user.qzone.qq.com/proxy/domain/taotao.qq.com"
+                    + "/cgi-bin/emotion_cgi_likelist_v6"
+                    + "?uin=" + URLEncoder.encode(self, "UTF-8")
+                    + "&hostuin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&tid=" + URLEncoder.encode(tid, "UTF-8")
+                    + "&num=50&g_tk=" + gtk
+                    + "&format=jsonp&callback=_preloadCallback";
+            JSONObject root = unwrap(get(url, cookie,
+                    "https://user.qzone.qq.com/" + qq + "/mood/" + tid, insecure));
+            JSONObject node = root.optJSONObject("data");
+            if (node == null) node = root;
+            JSONArray arr = node.optJSONArray("likelist");
+            if (arr == null) arr = node.optJSONArray("list");
+            if (arr == null) return new JSONArray();
+
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject it = arr.optJSONObject(i);
+                if (it == null) continue;
+                String nm = it.optString("name", it.optString("nickname", ""));
+                if (nm.length() == 0) continue;
+                JSONObject o = new JSONObject();
+                o.put("name", nm);
+                o.put("uin", it.optString("uin", ""));
+                out.put(o);
             }
-            co.put("text", ct);
-            co.put("at", Times.iso(c.optLong("createTime", c.optLong("create_time", 0))));
-            out.put(co);
+            return out;
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    // ==================================================================
+    // 权限探测
+    // ==================================================================
+    /**
+     * 探测「这个账号能不能读这个目标」，逐模块给结果。
+     *
+     * 说说锁了不代表别的模块也锁——相册、留言板常常是开的。
+     * 这个矩阵能明确告诉用户卡在哪一步，而不是笼统地「读不到」。
+     */
+    public static JSONObject probe(String qq, String cookie, boolean insecure) {
+        JSONObject r = new JSONObject();
+        try {
+            r.put("moods", false);
+            r.put("album", false);
+            r.put("board", false);
+            r.put("profile", false);
+            r.put("nickname", "");
+            r.put("code", JSONObject.NULL);
+            r.put("message", "");
+            r.put("hint", "");
+            r.put("strategy", "");
+            r.put("probed_at", Times.nowIso());
+        } catch (Exception ignored) {
+        }
+
+        String skey = findSkey(cookie);
+        if (skey.length() == 0) {
+            put(r, "hint", "Cookie 里没有 skey，请重新登录");
+            return r;
+        }
+        int gtk = hash33(skey);
+        String referer = "https://user.qzone.qq.com/" + qq;
+
+        // 1) 说说：标准调用 → self 模式
+        try {
+            JSONObject data = fetch(qq, cookie, insecure, "target");
+            put(r, "moods", true);
+            put(r, "nickname", data.optString("nickname", ""));
+            put(r, "strategy", data.optString("strategy", ""));
+            put(r, "code", data.optInt("code", 0));
+        } catch (Exception e) {
+            put(r, "message", e.getMessage());
+            put(r, "hint", e.getMessage());
+            try {
+                JSONObject data = fetch(qq, cookie, insecure, "self");
+                put(r, "moods", true);
+                put(r, "nickname", data.optString("nickname", ""));
+                put(r, "strategy", data.optString("strategy", ""));
+                put(r, "hint", "");
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 2) 相册
+        try {
+            String url = PHOTO_HOST
+                    + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&hostUin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&g_tk=" + gtk
+                    + "&format=jsonp&callback=_preloadCallback"
+                    + "&inCharset=utf-8&outCharset=utf-8"
+                    + "&pageNumModeSort=40&pageNumModeClass=15&mode=2";
+            JSONObject root = unwrap(get(url, cookie, referer, insecure));
+            JSONObject node = root.optJSONObject("data");
+            if (node == null) node = root;
+            JSONArray albums = node.optJSONArray("albumlist");
+            if (albums == null) albums = node.optJSONArray("albums");
+            put(r, "album", albums != null && albums.length() > 0);
+            String nm = node.optString("nickname", node.optString("name", ""));
+            if (nm.length() > 0 && r.optString("nickname").length() == 0) {
+                put(r, "nickname", nm);
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 3) 留言板
+        try {
+            String url = BOARD_HOST
+                    + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&hostUin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&g_tk=" + gtk
+                    + "&format=jsonp&callback=_preloadCallback&num=5&start=0";
+            JSONObject root = unwrap(get(url, cookie, referer, insecure));
+            JSONObject node = root.optJSONObject("data");
+            if (node == null) node = root;
+            JSONArray msgs = node.optJSONArray("messageList");
+            if (msgs == null) msgs = node.optJSONArray("msglist");
+            if (msgs == null) msgs = node.optJSONArray("list");
+            put(r, "board", msgs != null && msgs.length() > 0);
+        } catch (Exception ignored) {
+        }
+
+        // 4) 个人档
+        try {
+            String url = PROFILE_HOST
+                    + "?uin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&hostUin=" + URLEncoder.encode(qq, "UTF-8")
+                    + "&g_tk=" + gtk
+                    + "&format=jsonp&callback=_preloadCallback";
+            JSONObject root = unwrap(get(url, cookie, referer, insecure));
+            JSONObject node = root.optJSONObject("data");
+            if (node == null) node = root;
+            String nm = node.optString("nickname", node.optString("name", ""));
+            if (nm.length() > 0) {
+                put(r, "profile", true);
+                if (r.optString("nickname").length() == 0) put(r, "nickname", nm);
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 5) 组织人话
+        if (r.optBoolean("moods", false)) {
+            put(r, "hint", "");
+        } else {
+            StringBuilder tail = new StringBuilder();
+            if (r.optBoolean("album", false)) tail.append("相册是开的");
+            if (r.optBoolean("board", false)) {
+                if (tail.length() > 0) tail.append("、");
+                tail.append("留言板是开的");
+            }
+            if (r.optBoolean("profile", false)) {
+                if (tail.length() > 0) tail.append("、");
+                tail.append("个人档能读");
+            }
+            String hint = "说说读不到：对方把说说设成了「仅好友可见」或更严，服务端按登录账号判定，"
+                    + "换一个是他好友的账号就能读到。";
+            if (tail.length() > 0) hint += "（" + tail + "，说说被单独锁了）";
+            put(r, "hint", hint);
+        }
+        return r;
+    }
+
+    private static void put(JSONObject o, String k, Object v) {
+        try {
+            o.put(k, v);
         } catch (Exception ignored) {
         }
     }
 
-    private static String clean(String s) {
-        if (s == null) return "";
-        String t = EM_RE.matcher(s).replaceAll("");
-        Matcher m = AT_RE.matcher(t);
-        StringBuffer sb = new StringBuffer();
-        while (m.find()) {
-            String nick = m.group(1);
-            if (nick == null) nick = "";
-            m.appendReplacement(sb, Matcher.quoteReplacement("@" + nick));
-        }
-        m.appendTail(sb);
-        t = sb.toString();
-        t = t.replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<")
-             .replace("&gt;", ">").replace("&#39;", "'").replace("&nbsp;", " ");
-        return t.trim();
-    }
-
-    private static String picUrl(String u) {
-        if (u == null || u.length() == 0) return "";
-        if (u.startsWith("//")) return "https:" + u;
-        if (u.startsWith("http://")) return "https://" + u.substring(7);
-        return u;
-    }
-
-    private static JSONObject normalize(JSONObject item, String qq) {
+    // ==================================================================
+    // 单条说说
+    // ==================================================================
+    static JSONObject normalize(JSONObject item, String qq) {
         try {
             String tid = item.optString("tid", item.optString("id", ""));
             if (tid.length() == 0) return null;
@@ -457,10 +798,13 @@ public class Api {
             }
             p.put("images", images);
 
-            JSONArray comments = parseComments(item);
-            p.put("comments", comments);
+            // 列表接口只带一部分评论；点开时再走详情接口补齐
+            JSONArray tree = parseCommentTree(item);
+            JSONArray flat = flatten(tree);
+            p.put("comments", flat);
+            p.put("comments_full", false);
             int cmtnum = item.optInt("cmtnum", item.optInt("comment_num", 0));
-            p.put("comment_count", Math.max(cmtnum, comments.length()));
+            p.put("comment_count", Math.max(cmtnum, flat.length()));
             p.put("like_count", item.optInt("likenum", 0));
             p.put("forward_count", item.optInt("fwdnum", 0));
 

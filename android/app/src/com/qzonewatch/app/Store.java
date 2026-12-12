@@ -3,7 +3,12 @@ package com.qzonewatch.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** 配置与缓存的本地存储，等价于桌面版的 data/state.json。 */
+/**
+ * 配置与缓存的本地存储，等价于桌面版的 data/state.json。
+ *
+ * v2 的账号池放在 Accounts 里（accounts 这个 key），
+ * 这里的 cookie()/setCookie() 只保留给老版本迁移和 WebView 取登录态用。
+ */
 public class Store {
     private static final String NAME = "qzone_watch";
     private final SharedPreferences sp;
@@ -44,7 +49,28 @@ public class Store {
     public String targetQq() { return str("target_qq", ""); }
     public void setTargetQq(String v) { put("target_qq", v); }
 
-    public String cookie() { return str("cookie", ""); }
+    /**
+     * 「当前登录态」。
+     *
+     * v2 起真实数据在 Accounts 里，这个方法返回第一个可用账号的 Cookie，
+     * 给 WebView（看评论原文）和登录页复用，保持向后兼容。
+     */
+    public String cookie() {
+        try {
+            org.json.JSONArray arr = Accounts.load(this);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject a = arr.optJSONObject(i);
+                if (a == null) continue;
+                if (!a.optBoolean("enabled", true)) continue;
+                String ck = a.optString("cookie", "");
+                if (ck.length() > 0) return ck;
+            }
+        } catch (Exception ignored) {
+        }
+        return str("cookie", "");
+    }
+
+    /** 兼容老接口：写进 legacy key，下次 Accounts.load 会自动迁移成账号。 */
     public void setCookie(String v) { put("cookie", v); }
 
     public int interval() {
@@ -55,6 +81,10 @@ public class Store {
 
     public boolean paused() { return flag("paused", false); }
     public boolean notifyOn() { return flag("notify", true); }
+
+    /** 指定账号读不到时，是否自动换其它账号重试。 */
+    public boolean autoFallback() { return flag("auto_fallback", true); }
+    public void setAutoFallback(boolean v) { putFlag("auto_fallback", v); }
 
     /** 兼容模式：跳过证书校验，仅在代理/VPN 导致证书错误时手动开启。 */
     public boolean insecure() { return flag("insecure", false); }
@@ -90,4 +120,9 @@ public class Store {
 
     public String logsJson() { return str("logs", "[]"); }
     public void setLogsJson(String v) { put("logs", v); }
+
+    /** 是否还有可用账号（有 Cookie 且启用）。 */
+    public boolean hasUsableAccount() {
+        return Accounts.countUsable(this) > 0;
+    }
 }

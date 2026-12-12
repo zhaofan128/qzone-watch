@@ -1,2 +1,5 @@
+# 这两行是可选的：装了就用 requests / flask（性能略好）。
+# 不装也能跑——项目自带标准库回退（httpcompat.py / miniweb.py），
+# `python3 app.py` 在任何装了 Python 3.8+ 的机器上都能直接启动。
 Flask>=3.0
 requests>=2.31

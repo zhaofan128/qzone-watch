@@ -15,7 +15,7 @@ public class BootReceiver extends BroadcastReceiver {
         }
         try {
             Store s = new Store(ctx);
-            if (s.cookie().length() > 0 && !s.paused()) {
+            if (s.hasUsableAccount() && !s.paused()) {
                 MonitorService.start(ctx);
             }
         } catch (Exception ignored) {

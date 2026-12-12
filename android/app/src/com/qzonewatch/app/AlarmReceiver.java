@@ -16,7 +16,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             Scheduler.schedule(ctx);
             return;
         }
-        if (store.cookie().length() == 0) {
+        if (!store.hasUsableAccount()) {
             Scheduler.schedule(ctx);
             return;
         }

@@ -11,7 +11,7 @@
 
 import json
 
-import requests
+import httpcompat
 
 TIMEOUT = 12
 
@@ -34,7 +34,17 @@ def detect_channel(url):
 
 
 def _post(url, **kwargs):
-    resp = requests.post(url, timeout=TIMEOUT, **kwargs)
+    session = httpcompat.new_session()
+    payload = kwargs.pop("json", None)
+    if payload is not None and not httpcompat.HAVE_REQUESTS:
+        # 标准库那层没有 json= 这个参数，手动序列化
+        kwargs["data"] = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        kwargs.setdefault("headers", {})
+        kwargs["headers"] = dict(kwargs["headers"] or {})
+        kwargs["headers"]["Content-Type"] = "application/json; charset=utf-8"
+    elif payload is not None:
+        kwargs["json"] = payload
+    resp = session.post(url, timeout=TIMEOUT, **kwargs)
     text = (resp.text or "")[:200]
     if resp.status_code >= 400:
         raise RuntimeError(f"HTTP {resp.status_code}: {text}")
@@ -96,9 +106,9 @@ def send(url, title, content, link=""):
         # 通用 JSON webhook
         return _post(url, json={"title": title, "content": content, "link": link})
 
-    except requests.RequestException as e:
-        return False, f"网络错误：{e}"
     except Exception as e:
+        if httpcompat.is_request_error(e):
+            return False, f"网络错误：{e}"
         return False, str(e)
 
 

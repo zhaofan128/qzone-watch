@@ -36,7 +36,7 @@
     </svg>
     <div>
       <b>当前是预览模式。</b>下面显示的是示例内容，不是真实抓取结果。
-      在左侧「登录状态」里填好 Cookie，保存后就会自动切换成真实监控。
+      先在「账号」里添加一个 Cookie，再加一个监控对象，就会切换成真实监控。
     </div>
   </div>
 
@@ -45,62 +45,79 @@
     <!-- ============ 左栏 ============ -->
     <aside class="panel side">
 
+      <!-- ---------- 账号池 ---------- -->
+      <section class="block">
+        <div class="block-head">
+          <h2>账号</h2>
+          <span class="chip" id="accountChip">0 个</span>
+        </div>
+        <p class="hint">
+          可以添加多个 QQ 账号。每个监控对象能指定用哪个账号去读；不指定就自动挑一个能读到的。
+        </p>
+
+        <div class="account-list" id="accountList"></div>
+
+        <div class="account-add" id="accountAddBox">
+          <input id="accountLabel" type="text" placeholder="备注名，比如「小号A」" spellcheck="false">
+          <textarea id="cookieInput" placeholder="粘贴 Cookie：uin=o0123456789; skey=@AbCdEf123; p_skey=xxxx; ..."></textarea>
+          <div class="btn-row">
+            <button class="btn small ghost" id="cookieHelpBtn">怎么获取</button>
+            <button class="btn primary" id="saveCookieBtn">添加账号</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- 监控对象 ---------- -->
       <section class="block">
         <div class="block-head">
           <h2>监控对象</h2>
-          <span class="chip" id="targetChip">—</span>
+          <span class="chip" id="targetChip">0 个</span>
         </div>
 
-        <div class="target">
-          <img class="avatar" id="avatar" alt="" src="https://q1.qlogo.cn/g?b=sdk&s=100&nk=100000000">
-          <div style="min-width:0">
-            <div class="target-name" id="targetName">未设置</div>
-            <div class="target-sub" id="targetSub">等待首次检查</div>
-          </div>
-        </div>
+        <div class="target-list" id="targetList"></div>
 
-        <label class="field">
-          <span>QQ 号</span>
-          <input id="targetQQ" type="text" inputmode="numeric" value="" placeholder="填写要监控的 QQ 号" spellcheck="false">
-        </label>
+        <div class="target-add">
+          <label class="field">
+            <span>要盯的 QQ 号</span>
+            <input id="targetQQ" type="text" inputmode="numeric" placeholder="填写要监控的 QQ 号" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>用哪个账号读（留空＝自动）</span>
+            <select id="targetAccount">
+              <option value="">自动挑一个能读到的</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>备注（可选）</span>
+            <input id="targetNote" type="text" placeholder="比如「老同学」" spellcheck="false">
+          </label>
+          <button class="btn primary" id="addTargetBtn" style="width:100%">添加监控对象</button>
+        </div>
+      </section>
+
+      <!-- ---------- 运行设置 ---------- -->
+      <section class="block">
+        <div class="block-head">
+          <h2>运行</h2>
+        </div>
 
         <label class="field">
           <span>检查间隔（分钟）</span>
           <input id="interval" type="number" min="5" max="1440" step="5" value="30">
         </label>
 
-        <button class="btn primary" id="saveTargetBtn" style="width:100%">保存监控对象</button>
-      </section>
-
-      <section class="block">
-        <div class="block-head">
-          <h2>登录状态</h2>
-          <span class="chip warn" id="cookieChip">未配置</span>
-        </div>
-        <p class="hint">
-          用<b>能看到这个空间</b>的账号登录 QQ 空间，把浏览器的 Cookie 复制进来。
-          只保存在本机 <code>data/state.json</code>，不会外传。
-        </p>
-        <textarea id="cookieInput" placeholder="uin=o0123456789; skey=@AbCdEf123; p_skey=xxxx; ..."></textarea>
-        <div class="btn-row">
-          <button class="btn" id="cookieHelpBtn">怎么获取</button>
-          <button class="btn primary" id="saveCookieBtn">保存并启用</button>
-        </div>
-      </section>
-
-      <section class="block">
-        <div class="block-head">
-          <h2>推送</h2>
-          <span class="chip" id="pushChip">未配置</span>
-        </div>
-        <p class="hint">
-          填一个机器人地址，新动态会直接发到手机。支持 Server酱、Bark、企业微信、钉钉、飞书，或任意 webhook。
-        </p>
-        <input id="webhookInput" type="text" placeholder="https://sctapi.ftqq.com/xxx.send" spellcheck="false">
-
-        <div class="divider"></div>
-
         <div class="toggle-row">
+          <div>
+            <div class="label">指定账号失败时换号重试</div>
+            <div class="desc">开着更容易读到「仅好友可见」的对象</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="fallbackToggle" checked>
+            <span></span>
+          </label>
+        </div>
+
+        <div class="toggle-row" style="margin-top:8px">
           <div>
             <div class="label">页面通知</div>
             <div class="desc">打开本页面时，新动态弹系统通知</div>
@@ -122,7 +139,20 @@
           </label>
         </div>
 
-        <div class="btn-row" style="margin-top:14px">
+        <button class="btn" id="saveIntervalBtn" style="width:100%;margin-top:12px">保存设置</button>
+      </section>
+
+      <!-- ---------- 推送 ---------- -->
+      <section class="block">
+        <div class="block-head">
+          <h2>推送</h2>
+          <span class="chip" id="pushChip">未配置</span>
+        </div>
+        <p class="hint">
+          填一个机器人地址，新动态会直接发到手机。支持 Server酱、Bark、企业微信、钉钉、飞书，或任意 webhook。
+        </p>
+        <input id="webhookInput" type="text" placeholder="https://sctapi.ftqq.com/xxx.send" spellcheck="false">
+        <div class="btn-row" style="margin-top:10px">
           <button class="btn" id="testPushBtn">发条测试</button>
           <button class="btn primary" id="savePushBtn">保存推送</button>
         </div>
@@ -148,6 +178,9 @@
           <p id="feedSub">正在读取…</p>
         </div>
         <div class="feed-actions">
+          <select id="filterTarget" class="filter-select">
+            <option value="">全部对象</option>
+          </select>
           <button class="btn ghost" id="readBtn">全部已读</button>
           <button class="btn ghost" id="exportBtn">导出</button>
           <button class="btn primary" id="checkBtn">
@@ -163,7 +196,7 @@
       <div class="errbar" id="errBar"></div>
       <div class="posts" id="postList"></div>
       <div class="feed-foot">
-        <span>每轮拉取最新 30 条做比对 · 数据只存在本机</span>
+        <span>每轮拉取最新 30 条做比对 · 评论在本地展开 · 数据只存在本机</span>
         <span id="footStat"></span>
       </div>
     </section>
@@ -178,11 +211,11 @@
     <div class="sub">整个过程两分钟，Cookie 相当于一次性的登录凭证，只留在本机。</div>
 
     <ol class="steps">
-      <li>用电脑浏览器打开 <code>https://user.qzone.qq.com/你的QQ号</code>，确认<b>能看到他的说说列表</b>。看不到就换一个他有好友权限的账号。</li>
+      <li>用电脑浏览器打开 <code>https://user.qzone.qq.com/你的QQ号</code>，确认<b>能看到要盯的那个人的说说列表</b>。看不到就换一个他有好友权限的账号。</li>
       <li>按 <code>F12</code> 打开开发者工具，切到 <b>Network（网络）</b> 面板。</li>
       <li>刷新页面，在请求列表里点任意一条 <code>qzone.qq.com</code> 的请求。</li>
       <li>在右侧 <b>Headers → Request Headers</b> 里找到 <code>Cookie:</code> 这一行，把冒号后面的整串复制下来。</li>
-      <li>粘贴到左边的输入框，点「保存并启用」。</li>
+      <li>粘贴到输入框，点「添加账号」。要加几个号就重复几次。</li>
     </ol>
 
     <div class="note">
@@ -192,6 +225,18 @@
 
     <div class="btn-row" style="margin-top:18px">
       <button class="btn" id="closeModal">知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 探测结果 ============ -->
+<div class="modal" id="probeModal">
+  <div class="modal-box">
+    <h3 id="probeTitle">权限探测</h3>
+    <div class="sub" id="probeSub">逐个模块检查这个对象能读到什么。</div>
+    <div id="probeBody"></div>
+    <div class="btn-row" style="margin-top:18px">
+      <button class="btn" id="closeProbe">关闭</button>
     </div>
   </div>
 </div>

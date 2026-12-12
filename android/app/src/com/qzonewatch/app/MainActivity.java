@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
     private void ensureScheduled() {
         try {
             Store s = new Store(this);
-            if (s.paused() || s.cookie().length() == 0) return;
+            if (s.paused() || !s.hasUsableAccount()) return;
             Scheduler.schedule(this);
         } catch (Exception ignored) {
         }
@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
     private void syncService() {
         try {
             Store s = new Store(this);
-            if (s.cookie().length() > 0 && !s.paused()) {
+            if (s.hasUsableAccount() && !s.paused()) {
                 MonitorService.start(this);
             } else {
                 MonitorService.stop(this);
@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 23) return;
         try {
             Store s = new Store(this);
-            if (s.cookie().length() == 0 || s.paused()) return;
+            if (!s.hasUsableAccount() || s.paused()) return;
             if (s.flag("battery_asked", false)) return;
             android.os.PowerManager pm =
                     (android.os.PowerManager) getSystemService(POWER_SERVICE);

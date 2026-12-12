@@ -17,6 +17,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /** 在 App 内登录 QQ 空间，登录完直接把 Cookie 取出来，省掉手动复制。 */
 public class LoginActivity extends Activity {
 
@@ -130,9 +133,38 @@ public class LoginActivity extends Activity {
                         Toast.LENGTH_SHORT).show();
             }
 
-            new Store(this).setCookie(cookie);
+            Store store = new Store(this);
+            // 写进账号池；如果同一个号已经在池子里，就更新它的 Cookie 而不是重复添加
+            String uin = Api.selfUin(cookie);
+            JSONArray pool = Accounts.load(store);
+            JSONObject existing = Accounts.byUin(pool, uin);
+            boolean updated = false;
+            if (existing != null) {
+                try {
+                    JSONObject patch = new JSONObject();
+                    patch.put("cookie", cookie);
+                    patch.put("enabled", true);
+                    Accounts.update(store, existing.optString("id"), patch);
+                    updated = true;
+                } catch (Exception ignored) {
+                }
+            }
+            if (!updated) {
+                try {
+                    Accounts.add(store, cookie, uin.length() > 0 ? ("账号 " + uin) : "", "");
+                } catch (IllegalArgumentException e) {
+                    String m = e.getMessage();
+                    if (m == null || !m.contains("已经在列表里")) {
+                        Toast.makeText(this, "保存失败：" + m, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                }
+            }
+            // 同时保留 legacy 字段，WebView 取登录态时用得到
+            store.setCookie(cookie);
+
             MainActivity.needReload = true;
-            Toast.makeText(this, "登录信息已保存", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, updated ? "账号已更新" : "账号已添加", Toast.LENGTH_SHORT).show();
             setResult(RESULT_OK);
             finish();
         } catch (Exception e) {

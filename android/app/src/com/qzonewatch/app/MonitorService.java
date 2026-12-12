@@ -147,7 +147,7 @@ public class MonitorService extends Service {
                     lastBeat = now;
                     s.beat();
                 }
-                if (!s.paused() && s.cookie().length() > 0) {
+                if (!s.paused() && s.hasUsableAccount()) {
                     long interval = s.interval() * 60_000L;
                     long last = s.lastCheckAt();
                     if (last <= 0 || (now - last) >= interval) {
