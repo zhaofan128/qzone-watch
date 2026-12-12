@@ -12,10 +12,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 检查一次：抓取、比对新增、写缓存、发通知。 */
+/** 检查一轮：逐个监控对象抓取、比对新增、写缓存、发通知。 */
 public class Checker {
 
-    private static final int MAX_POSTS = 200;
     private static final int MAX_LOGS = 40;
 
     private static final Object LOCK = new Object();
@@ -46,33 +45,83 @@ public class Checker {
     private static JSONObject runOnce(Context ctx) {
         Store s = new Store(ctx);
         JSONObject res = new JSONObject();
-        String qq = s.targetQq();
+        JSONArray targets = Targets.load(s);
         String cookie = s.cookie();
 
-        try {
-            if (qq == null || qq.length() == 0) {
-                return fail(s, res, "还没有填 QQ 号");
-            }
-            if (cookie == null || cookie.length() == 0) {
-                return fail(s, res, "还没有登录，请先点「登录 QQ 空间」");
-            }
+        if (targets.length() == 0) {
+            return fail(s, res, "还没有添加监控对象");
+        }
+        if (cookie == null || cookie.length() == 0) {
+            return fail(s, res, "还没有登录，请先点「登录 QQ 空间」");
+        }
 
+        int totalNew = 0;
+        int totalCount = 0;
+        int okCount = 0;
+        boolean anyBaseline = false;
+        String firstErr = "";
+        JSONArray detail = new JSONArray();
+
+        for (int i = 0; i < targets.length(); i++) {
+            JSONObject t = targets.optJSONObject(i);
+            if (t == null) continue;
+            if (!t.optBoolean("enabled", true)) continue;
+            if (t.optString("qq", "").length() == 0) continue;
+
+            JSONObject one = checkOne(ctx, s, t, cookie);
+            detail.put(one);
+
+            totalNew += one.optInt("new", 0);
+            totalCount += one.optInt("count", 0);
+            if (one.optBoolean("ok", false)) {
+                okCount++;
+            } else if (firstErr.length() == 0) {
+                firstErr = one.optString("error", "");
+            }
+            if (one.optBoolean("baseline", false)) anyBaseline = true;
+        }
+
+        Targets.save(s, targets);
+
+        // 只要有一个对象成功，就算这一轮跑通了；全失败才把界面打成「检查失败」
+        s.setResult(okCount > 0, okCount == 0 ? firstErr : "");
+
+        try {
+            res.put("ok", okCount > 0);
+            res.put("error", okCount == 0 ? firstErr : "");
+            res.put("new_count", totalNew);
+            res.put("baseline", anyBaseline);
+            res.put("count", totalCount);
+            res.put("targets", detail);
+        } catch (Exception ignored) {
+        }
+        return res;
+    }
+
+    /** 单个对象。失败只影响自己，不打断其它对象。 */
+    private static JSONObject checkOne(Context ctx, Store s, JSONObject t, String cookie) {
+        String qq = t.optString("qq", "");
+        String who = t.optString("nickname", "");
+        if (who.length() == 0) who = qq;
+        JSONObject res = new JSONObject();
+
+        try {
             JSONObject data = Api.fetch(qq, cookie, s.insecure());
             JSONArray fresh = data.optJSONArray("posts");
             String nickname = data.optString("nickname", "");
-            if (nickname.length() > 0 && !nickname.equals(s.nickname())) s.setNickname(nickname);
+            if (nickname.length() > 0) t.put("nickname", nickname);
+            if (nickname.length() == 0) nickname = who;
             if (fresh == null) fresh = new JSONArray();
 
-            boolean baseline = !s.baselineDone();
+            boolean baseline = !t.optBoolean("baseline_done", false);
             List<JSONObject> incoming = new ArrayList<JSONObject>();
             for (int i = 0; i < fresh.length(); i++) {
                 JSONObject p = fresh.optJSONObject(i);
                 if (p != null) incoming.add(p);
             }
 
-            // 读取已有缓存
             Map<String, JSONObject> old = new HashMap<String, JSONObject>();
-            JSONArray cached = new JSONArray(s.postsJson());
+            JSONArray cached = Targets.posts(s, qq);
             for (int i = 0; i < cached.length(); i++) {
                 JSONObject p = cached.optJSONObject(i);
                 if (p != null) old.put(p.optString("id"), p);
@@ -92,6 +141,8 @@ public class Checker {
                     p.put("is_new", prev.optBoolean("is_new", false));
                     p.put("first_seen_at", prev.optString("first_seen_at", Times.nowIso()));
                 }
+                p.put("target_qq", qq);
+                p.put("target_nickname", nickname);
                 merged.add(p);
             }
             // 本轮没抓到、但缓存里有的（被删或超出 30 条），保留
@@ -99,9 +150,16 @@ public class Checker {
                 if (p == null) continue;
                 boolean found = false;
                 for (JSONObject m : merged) {
-                    if (m.optString("id").equals(p.optString("id"))) { found = true; break; }
+                    if (m.optString("id").equals(p.optString("id"))) {
+                        found = true;
+                        break;
+                    }
                 }
-                if (!found) merged.add(p);
+                if (!found) {
+                    p.put("target_qq", qq);
+                    p.put("target_nickname", nickname);
+                    merged.add(p);
+                }
             }
 
             Collections.sort(merged, new Comparator<JSONObject>() {
@@ -111,39 +169,67 @@ public class Checker {
             });
 
             JSONArray out = new JSONArray();
-            for (int i = 0; i < merged.size() && i < MAX_POSTS; i++) out.put(merged.get(i));
-            s.setPostsJson(out.toString());
-            s.setBaselineDone(true);
-            s.setResult(true, "");
+            for (int i = 0; i < merged.size() && i < Targets.MAX_POSTS; i++) out.put(merged.get(i));
+            Targets.setPosts(s, qq, out);
+
+            t.put("baseline_done", true);
+            t.put("last_check", Times.nowIso());
+            t.put("last_check_at", System.currentTimeMillis());
+            t.put("last_ok", 1);
+            t.put("last_error", "");
 
             if (baseline) {
-                addLog(s, "首次读取完成，共 " + out.length() + " 条（作为基线）", true);
+                addLog(s, who + "：首次读取完成，共 " + out.length() + " 条（作为基线）", true);
             } else {
-                addLog(s, "检查完成，共 " + fresh.length() + " 条，新增 " + newly.size() + " 条", true);
+                addLog(s, who + "：检查完成，共 " + fresh.length() + " 条，新增 " + newly.size() + " 条", true);
                 if (newly.size() > 0 && s.notifyOn()) {
                     if (!Notifier.isAllowed(ctx)) {
                         addLog(s, "有新动态，但系统没允许通知，去「提醒」里开启", false);
                     } else {
-                        // 最多弹 3 条，避免刷屏
+                        // 每个对象最多弹 3 条，避免刷屏
                         int n = Math.min(3, newly.size());
                         for (int i = 0; i < n; i++) {
-                            Notifier.notifyNew(ctx, newly.get(i), qq, s.nickname());
+                            Notifier.notifyNew(ctx, newly.get(i), qq, nickname);
                         }
                     }
                 }
             }
 
             res.put("ok", true);
-            res.put("error", "");
-            res.put("new_count", newly.size());
-            res.put("baseline", baseline);
+            res.put("qq", qq);
+            res.put("nickname", nickname);
+            res.put("new", newly.size());
             res.put("count", fresh.length());
+            res.put("baseline", baseline);
             return res;
 
-        } catch (Api.ApiException e) {
-            return fail(s, res, e.getMessage());
         } catch (Exception e) {
-            return fail(s, res, "未预期的错误：" + e.getMessage());
+            String msg;
+            if (e instanceof Api.ApiException) {
+                msg = e.getMessage();
+            } else {
+                msg = "未预期的错误：" + e.getMessage();
+            }
+
+            try {
+                t.put("last_check", Times.nowIso());
+                t.put("last_check_at", System.currentTimeMillis());
+                t.put("last_ok", 0);
+                t.put("last_error", msg);
+            } catch (Exception ignored) {
+            }
+            addLog(s, who + "：检查失败：" + msg, false);
+
+            try {
+                res.put("ok", false);
+                res.put("qq", qq);
+                res.put("nickname", who);
+                res.put("error", msg);
+                res.put("new", 0);
+                res.put("count", 0);
+            } catch (Exception ignored) {
+            }
+            return res;
         }
     }
 

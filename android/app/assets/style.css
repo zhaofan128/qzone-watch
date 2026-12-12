@@ -313,6 +313,115 @@ select {
   margin-top: 1px;
 }
 
+/* ---------------- 多对象列表 ---------------- */
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.target-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.target-item .avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+.ti-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.ti-name {
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ti-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ti-sub.bad {
+  color: #e88a8a;
+}
+
+.ti-del {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.ti-del:hover {
+  color: #e88a8a;
+  border-color: #4a2b2b;
+}
+
+.ti-del.armed {
+  color: #e88a8a;
+  border-color: #5a2f2f;
+  background: rgba(226, 112, 109, .1);
+}
+
+.target-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 12px;
+  text-align: center;
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--radius);
+}
+
+.add-target {
+  display: flex;
+  gap: 8px;
+}
+
+.add-target input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-soft);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.add-target input:focus {
+  border-color: rgba(95, 211, 154, .45);
+}
+
+.add-target .btn {
+  flex: none;
+  padding: 0 16px;
+  height: 38px;
+}
+
 /* ---------------- fields ---------------- */
 .field {
   display: block;

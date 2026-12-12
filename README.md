@@ -1,6 +1,6 @@
 # 空间盯梢 · QzoneWatch
 
-盯住某个 QQ 空间的更新：有新说说就记下来，推到你手机上。
+盯住几个 QQ 空间的更新：有新说说就记下来，推到你手机上。
 
 提供两个版本：**Android App**（装手机上，后台自动跑）和 **桌面网页版**（跑在自己电脑上，浏览器打开用）。
 
@@ -14,14 +14,15 @@
 
 ## 功能
 
-- **定时检查**指定 QQ 空间的说说，间隔可调（默认 30 分钟，最短 5 分钟）
+- **多对象监控**：可以加多个 QQ 号，各自记录动态、各自未读数，互不干扰
+- **定时检查**所有对象的说说，间隔可调（默认 30 分钟，最短 5 分钟）
 - **前台服务内置检查循环**：每 20 秒判一次到点没有，到点就查；配合精确闹钟兜底，进程被杀也能被叫醒
 - **只推新增**：首次运行把已有说说读进来做基线，不会把历史内容当新动态轰炸
 - **推送内容完整**：原文、配图数量、原动态链接
 - **评论可展开**：先试评论接口，拿不到就在 App 内打开原动态网页（自动带登录态），评论一定看得全
 - 桌面版支持多种推送通道：Server酱、Bark、企业微信、钉钉、飞书、任意 webhook
 - 数据只存在本地（手机 App 私有目录 / 电脑上的 `data/state.json`），不经任何第三方服务器
-- 纯原生实现，无第三方依赖，APK 只有 45 KB
+- 纯原生实现，无第三方依赖，APK 只有 57 KB
 
 ## 两个版本怎么选
 
@@ -37,7 +38,7 @@
 
 ## Android 版
 
-**安装包**：[下载最新版 Releases](https://github.com/zhaofan128/qzone-watch/releases/latest)（当前 v1.5，57 KB，Android 7.0+），仓库里的 [`android/QzoneWatch.apk`](android/QzoneWatch.apk) 为同版本副本，也可从 Actions 的 Artifacts 下载构建产物。
+**安装包**：[下载最新版 Releases](https://github.com/zhaofan128/qzone-watch/releases/latest)（当前 v1.6，57 KB，Android 7.0+），仓库里的 [`android/QzoneWatch.apk`](android/QzoneWatch.apk) 为同版本副本，也可从 Actions 的 Artifacts 下载构建产物。
 
 想自己编译：
 

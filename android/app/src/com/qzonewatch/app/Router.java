@@ -5,6 +5,11 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
 /** 前端发来的请求在这里分发，替代桌面版的 Flask 路由。 */
 public class Router {
 
@@ -48,9 +53,22 @@ public class Router {
         o.put("ok", true);
         o.put("demo", s.cookie().length() == 0);
 
+        JSONArray targets = Targets.load(s);
+        JSONArray list = targetList(s, targets);
+
+        int unread = 0;
+        int all = 0;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject t = list.optJSONObject(i);
+            if (t == null) continue;
+            unread += t.optInt("count_new", 0);
+            all += t.optInt("count_all", 0);
+        }
+
         JSONObject c = new JSONObject();
-        c.put("target_qq", s.targetQq());
-        c.put("nickname", s.nickname());
+        c.put("targets", list);
+        c.put("target_qq", targets.length() > 0 ? targets.optJSONObject(0).optString("qq") : "");
+        c.put("nickname", targets.length() > 0 ? targets.optJSONObject(0).optString("nickname") : "");
         c.put("cookie", s.cookie().length() > 0 ? "已保存（略）" : "");
         c.put("cookie_set", s.cookie().length() > 0);
         c.put("interval_minutes", s.interval());
@@ -63,13 +81,6 @@ public class Router {
         c.put("platform", "android");
         o.put("config", c);
 
-        JSONArray all = new JSONArray(s.postsJson());
-        int unread = 0;
-        for (int i = 0; i < all.length(); i++) {
-            JSONObject p = all.optJSONObject(i);
-            if (p != null && p.optBoolean("is_new", false)) unread++;
-        }
-
         JSONObject m = new JSONObject();
         m.put("last_check", s.lastCheck());
         m.put("last_error", s.lastError());
@@ -77,7 +88,8 @@ public class Router {
         m.put("last_check_ok", ok == -1 ? JSONObject.NULL : (ok == 1));
         m.put("baseline_done", s.baselineDone());
         m.put("count_new", unread);
-        m.put("count_all", all.length());
+        m.put("count_all", all);
+        m.put("count_targets", list.length());
         o.put("meta", m);
 
         o.put("next_check_in", s.cookie().length() > 0 ? Scheduler.secondsLeft(ctx) : JSONObject.NULL);
@@ -113,11 +125,68 @@ public class Router {
         return o;
     }
 
+    /** 监控对象列表，带各自的未读数和上次检查状态 */
+    private static JSONArray targetList(Store s, JSONArray targets) throws Exception {
+        JSONArray out = new JSONArray();
+        if (targets == null) return out;
+        for (int i = 0; i < targets.length(); i++) {
+            JSONObject t = targets.optJSONObject(i);
+            if (t == null) continue;
+            String qq = t.optString("qq", "");
+            if (qq.length() == 0) continue;
+
+            JSONArray posts = Targets.posts(s, qq);
+            JSONObject item = new JSONObject();
+            item.put("qq", qq);
+            item.put("nickname", t.optString("nickname", ""));
+            item.put("enabled", t.optBoolean("enabled", true));
+            item.put("count_all", posts.length());
+            item.put("count_new", Targets.countNew(s, qq));
+            item.put("last_check", t.optString("last_check", ""));
+            int ok = t.optInt("last_ok", -1);
+            item.put("last_check_ok", ok == -1 ? JSONObject.NULL : (ok == 1));
+            item.put("last_error", t.optString("last_error", ""));
+            out.put(item);
+        }
+        return out;
+    }
+
+    /** 所有对象的动态合并成一个列表，每条带上来源 */
     private static JSONObject posts(Store s) throws Exception {
+        JSONArray targets = Targets.load(s);
+        List<JSONObject> all = new ArrayList<JSONObject>();
+
+        for (int i = 0; i < targets.length(); i++) {
+            JSONObject t = targets.optJSONObject(i);
+            if (t == null) continue;
+            String qq = t.optString("qq", "");
+            if (qq.length() == 0) continue;
+            String nick = t.optString("nickname", "");
+            if (nick.length() == 0) nick = qq;
+
+            JSONArray arr = Targets.posts(s, qq);
+            for (int j = 0; j < arr.length(); j++) {
+                JSONObject p = arr.optJSONObject(j);
+                if (p == null) continue;
+                p.put("target_qq", qq);
+                p.put("target_nickname", nick);
+                all.add(p);
+            }
+        }
+
+        Collections.sort(all, new Comparator<JSONObject>() {
+            public int compare(JSONObject a, JSONObject b) {
+                return b.optString("created_at").compareTo(a.optString("created_at"));
+            }
+        });
+
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < all.size() && i < 200; i++) out.put(all.get(i));
+
         JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("demo", s.cookie().length() == 0);
-        o.put("posts", new JSONArray(s.postsJson()));
+        o.put("posts", out);
         return o;
     }
 
@@ -125,21 +194,44 @@ public class Router {
         JSONObject in = new JSONObject(body == null || body.length() == 0 ? "{}" : body);
         JSONObject o = new JSONObject();
 
-        String newTarget = in.has("target_qq") ? in.optString("target_qq", "").trim() : null;
-        if (newTarget != null) {
-            if (newTarget.length() == 0 || !newTarget.matches("\\d{5,12}")) {
+        // —— 添加监控对象 ——
+        if (in.has("add_target")) {
+            String qq = in.optString("add_target", "").trim();
+            if (!qq.matches("\\d{5,12}")) {
                 o.put("ok", false);
                 o.put("error", "QQ 号只能是 5-12 位数字");
                 return o;
             }
-            if (!newTarget.equals(s.targetQq())) {
-                // 换人就把旧缓存清掉，避免混在一起
-                s.setPostsJson("[]");
-                s.setBaselineDone(false);
-                s.setNickname("");
-                Checker.addLog(s, "监控对象切换为 " + newTarget + "，已清空旧缓存", true);
+            JSONArray before = Targets.load(s);
+            if (Targets.find(before, qq) != null) {
+                o.put("ok", false);
+                o.put("error", "这个 QQ 已经在列表里了");
+                return o;
             }
-            s.setTargetQq(newTarget);
+            Targets.add(s, qq);
+            Checker.addLog(s, "添加监控对象 " + qq + "，等下一次检查建立基线", true);
+        }
+
+        // —— 移除监控对象 ——
+        if (in.has("remove_target")) {
+            String qq = in.optString("remove_target", "").trim();
+            if (qq.length() > 0) {
+                Targets.remove(s, qq);
+                Checker.addLog(s, "已移除监控对象 " + qq, true);
+            }
+        }
+
+        // 兼容老前端：只传 target_qq 时，列表为空就当成新增
+        if (in.has("target_qq")) {
+            String qq = in.optString("target_qq", "").trim();
+            if (qq.length() > 0) {
+                if (!qq.matches("\\d{5,12}")) {
+                    o.put("ok", false);
+                    o.put("error", "QQ 号只能是 5-12 位数字");
+                    return o;
+                }
+                if (Targets.load(s).length() == 0) Targets.add(s, qq);
+            }
         }
 
         if (in.has("interval_minutes")) {
@@ -175,17 +267,23 @@ public class Router {
         return o;
     }
 
-    /** 拉某条说说的完整评论，并回写到缓存，下次打开还在。 */
+    /** 拉某条说说的完整评论，并回写到对应对象的缓存。 */
     private static JSONObject comments(Store s, String body) throws Exception {
         JSONObject in = new JSONObject(body == null || body.length() == 0 ? "{}" : body);
         String tid = in.optString("tid", "").trim();
+        String qq = in.optString("qq", "").trim();
+        if (qq.length() == 0) qq = Targets.firstQq(s);
         if (tid.length() == 0) {
             throw new Exception("缺少动态 id");
         }
-        JSONObject res = Api.fetchComments(s.targetQq(), tid, s.cookie(), s.insecure());
+        if (qq.length() == 0) {
+            throw new Exception("还没有监控对象");
+        }
+
+        JSONObject res = Api.fetchComments(qq, tid, s.cookie(), s.insecure());
         JSONArray arr = res.optJSONArray("comments");
         if (arr != null && arr.length() > 0) {
-            JSONArray posts = new JSONArray(s.postsJson());
+            JSONArray posts = Targets.posts(s, qq);
             for (int i = 0; i < posts.length(); i++) {
                 JSONObject p = posts.optJSONObject(i);
                 if (p != null && tid.equals(p.optString("id"))) {
@@ -194,25 +292,42 @@ public class Router {
                     break;
                 }
             }
-            s.setPostsJson(posts.toString());
+            Targets.setPosts(s, qq, posts);
         }
         return res;
     }
 
     private static JSONObject markRead(Store s) throws Exception {
-        JSONArray old = new JSONArray(s.postsJson());
-        for (int i = 0; i < old.length(); i++) {
-            JSONObject p = old.optJSONObject(i);
-            if (p != null) p.put("is_new", false);
+        JSONArray targets = Targets.load(s);
+        for (int i = 0; i < targets.length(); i++) {
+            JSONObject t = targets.optJSONObject(i);
+            if (t == null) continue;
+            String qq = t.optString("qq", "");
+            if (qq.length() == 0) continue;
+
+            JSONArray old = Targets.posts(s, qq);
+            for (int j = 0; j < old.length(); j++) {
+                JSONObject p = old.optJSONObject(j);
+                if (p != null) p.put("is_new", false);
+            }
+            Targets.setPosts(s, qq, old);
         }
-        s.setPostsJson(old.toString());
         JSONObject o = new JSONObject();
         o.put("ok", true);
         return o;
     }
 
     private static JSONObject clear(Store s) throws Exception {
-        s.setPostsJson("[]");
+        JSONArray targets = Targets.load(s);
+        for (int i = 0; i < targets.length(); i++) {
+            JSONObject t = targets.optJSONObject(i);
+            if (t == null) continue;
+            String qq = t.optString("qq", "");
+            if (qq.length() == 0) continue;
+            Targets.setPosts(s, qq, new JSONArray());
+            t.put("baseline_done", false);
+        }
+        Targets.save(s, targets);
         s.setBaselineDone(false);
         Checker.addLog(s, "已清空本地缓存", true);
         JSONObject o = new JSONObject();

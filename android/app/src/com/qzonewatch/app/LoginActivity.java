@@ -26,7 +26,8 @@ public class LoginActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        qq = new Store(this).targetQq();
+        qq = Targets.firstQq(new Store(this));
+        if (qq.length() == 0) qq = new Store(this).targetQq();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

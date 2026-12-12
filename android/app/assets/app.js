@@ -174,25 +174,9 @@ function applyStatus(data) {
     bar.classList.remove("show");
   }
 
-  // 目标
-  var qq = cfg.target_qq || "—";
-  $("targetName").textContent = cfg.nickname || qq;
-  $("targetChip").textContent = cfg.nickname ? qq : "QQ";
-  // 原生层现在每 10 秒推一次状态，正在输入时别把用户打的字覆盖掉
-  if (document.activeElement !== $("targetQQ")) $("targetQQ").value = qq;
+  // 监控对象列表
+  renderTargets(cfg.targets || []);
   if (document.activeElement !== $("interval")) $("interval").value = cfg.interval_minutes || 30;
-
-  var av = $("avatar");
-  av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + qq;
-  av.onerror = function () { av.style.visibility = "hidden"; };
-
-  if (!cfg.cookie_set) {
-    $("targetSub").textContent = "未登录";
-  } else {
-    var last = state.meta.last_check ? "上次 " + fmtAgo(state.meta.last_check) : "还没有检查过";
-    var left = fmtLeft(state.nextCheckIn);
-    $("targetSub").textContent = last + " · " + left;
-  }
 
   // 登录状态
   var cc = $("cookieChip");
@@ -219,6 +203,93 @@ function applyStatus(data) {
 
   renderRuntime(data.runtime);
   renderLogs(state.logs);
+}
+
+/* 监控对象列表：每个对象单独显示未读数和上次检查结果 */
+var lastTargetsSig = "\u0000";
+
+function renderTargets(list) {
+  var box = $("targetList");
+  var chip = $("targetChip");
+  if (chip) chip.textContent = list.length + " 个";
+  if (!box) return;
+
+  // 原生每 10 秒推一次状态，没变化就别重绘，否则「确认移除」的两步确认会被打断
+  var parts = [];
+  for (var i = 0; i < list.length; i++) {
+    var t0 = list[i];
+    parts.push([t0.qq, t0.nickname, t0.count_new, t0.count_all,
+      t0.last_check_ok === false ? 0 : 1, t0.last_check].join(":"));
+  }
+  var sig = parts.join("|");
+  if (sig === lastTargetsSig) return;
+  lastTargetsSig = sig;
+
+  box.innerHTML = "";
+
+  if (!list.length) {
+    box.appendChild(el("div", "target-empty", "还没有对象，下面填个 QQ 号加进来。"));
+    return;
+  }
+
+  list.forEach(function (t) {
+    var row = el("div", "target-item");
+
+    var av = el("img", "avatar");
+    av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + t.qq;
+    av.onerror = function () { av.style.visibility = "hidden"; };
+    row.appendChild(av);
+
+    var main = el("div", "ti-main");
+    main.appendChild(el("div", "ti-name", t.nickname || ("QQ " + t.qq)));
+
+    var bits = [t.qq];
+    if (t.count_new) bits.push(t.count_new + " 条未读");
+    else bits.push("共 " + (t.count_all || 0) + " 条");
+    if (t.last_check_ok === false) bits.push("检查失败");
+    else if (t.last_check) bits.push(fmtAgo(t.last_check));
+
+    var sub = el("div", "ti-sub" + (t.last_check_ok === false ? " bad" : ""), bits.join(" · "));
+    main.appendChild(sub);
+    row.appendChild(main);
+
+    var del = el("button", "ti-del", "移除");
+    var armed = false;
+    var disarm = null;
+    del.addEventListener("click", function (e) {
+      e.stopPropagation();
+
+      // WebView 默认不弹 window.confirm，只能自己做一个两步确认
+      if (!armed) {
+        armed = true;
+        del.textContent = "确认移除";
+        del.classList.add("armed");
+        disarm = setTimeout(function () {
+          armed = false;
+          del.textContent = "移除";
+          del.classList.remove("armed");
+        }, 4000);
+        return;
+      }
+
+      clearTimeout(disarm);
+      del.disabled = true;
+      del.textContent = "移除中…";
+      api("/api/config", { remove_target: t.qq }).then(function () {
+        lastPostsSig = "";
+        return refresh(true, true);
+      }).catch(function (err) {
+        toast(err.message, "bad");
+        del.disabled = false;
+        del.textContent = "移除";
+        del.classList.remove("armed");
+        armed = false;
+      });
+    });
+    row.appendChild(del);
+
+    box.appendChild(row);
+  });
 }
 
 /* 秒数 → 简短中文 */
@@ -299,12 +370,21 @@ function paintNextCheck() {
   if (left != null && state.statusAt) {
     left = left - Math.floor((Date.now() - state.statusAt) / 1000);
   }
-  var sub = $("targetSub");
+  var sub = $("feedSub");
   if (!sub) return;
-  var last = state.meta && state.meta.last_check
-    ? "上次 " + fmtAgo(state.meta.last_check)
-    : "还没有检查过";
-  sub.textContent = last + " · " + fmtLeft(left);
+
+  var posts = state.posts || [];
+  var newCount = posts.filter(function (p) { return p.is_new; }).length;
+  var targets = (cfg.targets || []).length;
+
+  var head;
+  if (!posts.length) {
+    head = "还没有抓到动态";
+  } else {
+    head = "共 " + posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读");
+  }
+  if (targets > 1) head += " · " + targets + " 个对象";
+  sub.textContent = head + " · " + fmtLeft(left);
 }
 
 // 纯本地显示用：每秒让「心跳 N 秒前」自己往前走，不产生任何请求
@@ -335,13 +415,16 @@ function buildPost(p) {
   var cfg = state.config || {};
   var card = el("article", "post" + (p.is_new ? " is-new" : ""));
 
+  var ownerQq = p.target_qq || cfg.target_qq || "";
+  var ownerName = p.target_nickname || cfg.nickname || ("QQ " + ownerQq);
+
   var top = el("div", "post-top");
   var av = document.createElement("img");
   av.className = "post-avatar";
-  av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + (cfg.target_qq || "");
+  av.src = "https://q1.qlogo.cn/g?b=sdk&s=100&nk=" + ownerQq;
   av.onerror = function () { av.remove(); };
   top.appendChild(av);
-  top.appendChild(el("span", "post-who", cfg.nickname || "QQ " + (cfg.target_qq || "")));
+  top.appendChild(el("span", "post-who", ownerName));
   if (p.is_new) top.appendChild(el("span", "badge-new", "NEW"));
   top.appendChild(el("span", "post-time", fmtTime(p.created_at)));
   card.appendChild(top);
@@ -414,7 +497,7 @@ function buildPost(p) {
 
     loaded = true;
     btn.textContent = "正在拉取评论…";
-    api("/api/comments", { tid: p.id }).then(function (res) {
+    api("/api/comments", { tid: p.id, qq: p.target_qq || "" }).then(function (res) {
       var list = res.comments || [];
       if (list.length) {
         cmtList = list;
@@ -472,9 +555,7 @@ function renderPosts(posts) {
 
   var newCount = state.posts.filter(function (p) { return p.is_new; }).length;
   $("footStat").textContent = state.posts.length ? "已存 " + state.posts.length + " 条" : "";
-  $("feedSub").textContent = state.posts.length
-    ? "共 " + state.posts.length + " 条" + (newCount ? " · " + newCount + " 条未读" : " · 全部已读")
-    : "还没有抓到动态";
+  paintNextCheck();
 
   if (!state.posts.length) {
     var box = el("div", "empty");
@@ -573,12 +654,33 @@ function lastCheckAge() {
   return d ? (Date.now() - d.getTime()) / 1000 : 1e9;
 }
 
-function saveTarget() {
-  var qq = $("targetQQ").value.trim();
-  var interval = parseInt($("interval").value, 10) || 30;
-  if (!/^\d{5,12}$/.test(qq)) { toast("QQ 号看起来不对", "bad"); return; }
-  api("/api/config", { target_qq: qq, interval_minutes: interval }).then(function () {
-    toast("已保存", "ok");
+function addTarget() {
+  var input = $("targetQQ");
+  var qq = input.value.trim();
+  if (!/^\d{5,12}$/.test(qq)) { toast("QQ 号只能是 5-12 位数字", "bad"); return; }
+  var btn = $("addTargetBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+
+  api("/api/config", { add_target: qq }).then(function () {
+    input.value = "";
+    lastPostsSig = "";
+    return refresh(true, true);
+  }).then(function () {
+    toast("已添加，正在读 TA 的动态", "ok");
+    return doCheck({ silent: true });
+  }).catch(function (e) {
+    toast(e.message, "bad");
+  }).then(function () {
+    btn.disabled = false;
+  });
+}
+
+function saveInterval() {
+  var v = parseInt($("interval").value, 10) || 30;
+  if (v < 5) v = 5;
+  api("/api/config", { interval_minutes: v }).then(function () {
+    toast("间隔已保存", "ok");
     return refresh(true);
   }).catch(function (e) { toast(e.message, "bad"); });
 }
@@ -628,7 +730,11 @@ function bind() {
     $("manualBox").classList.toggle("open");
   });
   $("saveCookieBtn").addEventListener("click", saveCookie);
-  $("saveTargetBtn").addEventListener("click", saveTarget);
+  $("addTargetBtn").addEventListener("click", addTarget);
+  $("saveIntervalBtn").addEventListener("click", saveInterval);
+  $("targetQQ").addEventListener("keydown", function (e) {
+    if (e.keyCode === 13) { e.preventDefault(); addTarget(); }
+  });
   $("checkBtn").addEventListener("click", runCheck);
   $("readBtn").addEventListener("click", markRead);
   $("refreshLogsBtn").addEventListener("click", function () { refresh(true).then(function () { toast("已刷新"); }); });

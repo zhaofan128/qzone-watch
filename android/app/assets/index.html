@@ -81,24 +81,22 @@
       <section class="block">
         <div class="block-head">
           <h2>监控对象</h2>
-          <span class="chip" id="targetChip">QQ</span>
+          <span class="chip" id="targetChip">0 个</span>
         </div>
-        <div class="target">
-          <img class="avatar" id="avatar" alt="" src="">
-          <div style="min-width:0">
-            <div class="target-name" id="targetName">—</div>
-            <div class="target-sub" id="targetSub">等待首次检查</div>
-          </div>
+
+        <div id="targetList" class="target-list"></div>
+
+        <div class="add-target">
+          <input id="targetQQ" type="text" inputmode="numeric" spellcheck="false" placeholder="输入 QQ 号">
+          <button class="btn primary" id="addTargetBtn">添加</button>
         </div>
-        <label class="field">
-          <span>QQ 号</span>
-          <input id="targetQQ" type="text" inputmode="numeric" spellcheck="false">
-        </label>
+        <p class="hint">可以加多个对象，各自记录动态、各自提醒。</p>
+
         <label class="field">
           <span>检查间隔（分钟，最短 5）</span>
           <input id="interval" type="number" min="5" max="1440" step="1">
         </label>
-        <button class="btn primary" id="saveTargetBtn" style="width:100%">保存</button>
+        <button class="btn" id="saveIntervalBtn" style="width:100%">保存间隔</button>
       </section>
 
       <section class="block">
