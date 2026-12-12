@@ -231,7 +231,7 @@ public class Api {
                 }
                 JSONObject out = new JSONObject();
                 out.put("posts", posts);
-                out.put("nickname", root.optString("nickname", root.optString("name", "")));
+                out.put("nickname", nicknameOf(root, list));
                 return out;
 
             } catch (ApiException e) {
@@ -245,6 +245,29 @@ public class Api {
             }
         }
         throw (last != null ? last : new ApiException("抓取失败，原因未知"));
+    }
+
+    /**
+     * 响应顶层的 nickname 是「登录账号自己」，不是被看的对象。
+     * 目标昵称在 usrinfo.name，取不到就退回第一条说说的作者名，宁可为空也不能显示成自己。
+     */
+    private static String nicknameOf(JSONObject root, JSONArray list) {
+        JSONObject usr = root.optJSONObject("usrinfo");
+        if (usr == null) {
+            JSONArray ua = root.optJSONArray("usrinfo");
+            if (ua != null && ua.length() > 0) usr = ua.optJSONObject(0);
+        }
+        if (usr != null) {
+            String n = usr.optString("name", "");
+            if (n.length() > 0) return n;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject it = list.optJSONObject(i);
+            if (it == null) continue;
+            String n = it.optString("name", "");
+            if (n.length() > 0) return n;
+        }
+        return "";
     }
 
     /**
@@ -352,6 +375,7 @@ public class Api {
             addComment(out, c);
             // 评论下的回复是另一层结构，字段名 list_3；不展开会看着像少了一半评论
             JSONArray replies = c.optJSONArray("list_3");
+            if (replies == null) replies = c.optJSONArray("replyList");
             if (replies != null) {
                 for (int j = 0; j < replies.length(); j++) {
                     addComment(out, replies.optJSONObject(j));

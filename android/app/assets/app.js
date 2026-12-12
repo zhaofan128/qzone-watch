@@ -494,8 +494,8 @@ function buildPost(p) {
     box2.classList.toggle("open", cmtOpen);
     btn.textContent = cmtLabel();
     if (!cmtOpen || loaded) return;
-    // 已经有全量就别再打接口
-    if (cmtList.length > 0 && cmtTotal > 0 && cmtList.length >= cmtTotal) return;
+    // 列表接口的 cmtnum 只数主评论，回复不在里面，
+    // 所以不能因为「数量够了」就跳过详情，必须实拉一次才能拿到回复
     loadComments();
   });
 
